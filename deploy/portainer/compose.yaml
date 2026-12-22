@@ -1,0 +1,140 @@
+name: smart-screen-platform
+
+services:
+  homeassistant:
+    image: ghcr.io/home-assistant/home-assistant:stable
+    container_name: homeassistant
+    restart: unless-stopped
+    stop_grace_period: 60s
+    privileged: true
+    network_mode: host
+    environment:
+      TZ: ${TZ:-Europe/London}
+    volumes:
+      - homeassistant_config:/config
+      - /etc/localtime:/etc/localtime:ro
+      - /run/dbus:/run/dbus:ro
+
+  mosquitto-init:
+    image: eclipse-mosquitto:2.1.4-alpine
+    container_name: smart-screen-mosquitto-init
+    restart: "no"
+    user: "0:0"
+    environment:
+      MQTT_HA_USERNAME: ${MQTT_HA_USERNAME}
+      MQTT_HA_PASSWORD: ${MQTT_HA_PASSWORD}
+      MQTT_GATEWAY_USERNAME: ${MQTT_GATEWAY_USERNAME}
+      MQTT_GATEWAY_PASSWORD: ${MQTT_GATEWAY_PASSWORD}
+      MQTT_PANEL_USERNAME: ${MQTT_PANEL_USERNAME}
+      MQTT_PANEL_PASSWORD: ${MQTT_PANEL_PASSWORD}
+      # Optional: base64 PEM server certificate and key (deploy/tls/make-certs.sh) add TLS listeners.
+      MQTT_TLS_CERT_B64: ${MQTT_TLS_CERT_B64:-}
+      MQTT_TLS_KEY_B64: ${MQTT_TLS_KEY_B64:-}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        for variable in \
+          MQTT_HA_USERNAME MQTT_HA_PASSWORD \
+          MQTT_GATEWAY_USERNAME MQTT_GATEWAY_PASSWORD \
+          MQTT_PANEL_USERNAME MQTT_PANEL_PASSWORD; do
+          eval "value=\$${variable}"
+          if [ -z "$${value}" ]; then
+            echo "$${variable} must be set in the Portainer stack environment" >&2
+            exit 1
+          fi
+        done
+
+        for username in \
+          "$${MQTT_HA_USERNAME}" \
+          "$${MQTT_GATEWAY_USERNAME}" \
+          "$${MQTT_PANEL_USERNAME}"; do
+          case "$${username}" in
+            *[!A-Za-z0-9_-]*)
+              echo "MQTT usernames may contain only letters, numbers, _ and -" >&2
+              exit 1
+              ;;
+          esac
+        done
+
+        printf '%s\n' \
+          'persistence true' \
+          'persistence_location /mosquitto/data/' \
+          'log_dest stdout' \
+          'allow_anonymous false' \
+          'password_file /mosquitto/config/passwords' \
+          'acl_file /mosquitto/config/acl' \
+          'max_packet_size 1048576' \
+          'message_size_limit 262144' \
+          'listener 1883' \
+          'protocol mqtt' \
+          'listener 9001' \
+          'protocol websockets' \
+          > /mosquitto/config/mosquitto.conf
+
+        if [ -n "$${MQTT_TLS_CERT_B64}" ] && [ -n "$${MQTT_TLS_KEY_B64}" ]; then
+          printf '%s' "$${MQTT_TLS_CERT_B64}" | base64 -d > /mosquitto/config/server.crt
+          printf '%s' "$${MQTT_TLS_KEY_B64}" | base64 -d > /mosquitto/config/server.key
+          chmod 0600 /mosquitto/config/server.key
+          for listener in '8883 mqtt' '9443 websockets'; do
+            printf '%s\n' \
+              "listener $${listener% *}" \
+              "protocol $${listener#* }" \
+              'certfile /mosquitto/config/server.crt' \
+              'keyfile /mosquitto/config/server.key' \
+              >> /mosquitto/config/mosquitto.conf
+          done
+        fi
+
+        printf '%s\n' \
+          "user $${MQTT_HA_USERNAME}" \
+          'topic readwrite homeassistant/#' \
+          'topic readwrite panel/v1/#' \
+          '' \
+          "user $${MQTT_GATEWAY_USERNAME}" \
+          'topic readwrite panel/v1/#' \
+          '' \
+          "user $${MQTT_PANEL_USERNAME}" \
+          'topic read panel/v1/state/#' \
+          'topic read panel/v1/availability/#' \
+          'topic read panel/v1/response/#' \
+          'topic write panel/v1/command/#' \
+          'topic write panel/v1/device/#' \
+          > /mosquitto/config/acl
+
+        password_file=/mosquitto/config/passwords
+        temp_password_file=/mosquitto/config/passwords.new
+        rm -f "$${temp_password_file}"
+        mosquitto_passwd -b -c "$${temp_password_file}" \
+          "$${MQTT_HA_USERNAME}" "$${MQTT_HA_PASSWORD}"
+        mosquitto_passwd -b "$${temp_password_file}" \
+          "$${MQTT_GATEWAY_USERNAME}" "$${MQTT_GATEWAY_PASSWORD}"
+        mosquitto_passwd -b "$${temp_password_file}" \
+          "$${MQTT_PANEL_USERNAME}" "$${MQTT_PANEL_PASSWORD}"
+
+        chown -R 1883:1883 /mosquitto/config
+        chmod 0600 "$${temp_password_file}"
+        chmod 0640 /mosquitto/config/mosquitto.conf /mosquitto/config/acl
+        mv -f "$${temp_password_file}" "$${password_file}"
+    volumes:
+      - mosquitto_config:/mosquitto/config
+
+  mosquitto:
+    image: eclipse-mosquitto:2.1.4-alpine
+    container_name: mosquitto
+    restart: unless-stopped
+    depends_on:
+      mosquitto-init:
+        condition: service_completed_successfully
+    ports:
+      - "1883:1883"
+      - "9001:9001"
+      - "8883:8883" # TLS; nothing listens until the certificate variables are set
+      - "9443:9443"
+    volumes:
+      - mosquitto_config:/mosquitto/config:ro
+      - mosquitto_data:/mosquitto/data
+
+volumes:
+  homeassistant_config:
+  mosquitto_config:
+  mosquitto_data:

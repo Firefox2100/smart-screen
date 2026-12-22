@@ -1,0 +1,12 @@
+build/
+sdkconfig
+sdkconfig.old
+managed_components/
+.vscode/
+
+/.env
+
+# Site-specific certificates and keys
+/certs/
+version.txt
+/dist/

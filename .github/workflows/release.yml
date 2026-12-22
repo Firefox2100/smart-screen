@@ -1,0 +1,74 @@
+name: Release firmware
+
+# Push a tag like v0.2.0 to publish a signed firmware release that panels can install.
+#
+# Setup once, in the repository settings:
+#   Environments -> new environment "release": add yourself as a required reviewer, restrict it
+#   to tags matching v*, and add the secret OTA_SIGNING_KEY (the PEM from
+#   `uv run tools/panel.py keygen`).
+#
+# The job that holds the key runs no code from the repository.
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (no secrets)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Stamp the version
+        run: echo "$GITHUB_REF_NAME" > version.txt
+      - uses: espressif/esp-idf-ci-action@9d38657f3d789ca759b2b37aaf5ceffbc42c4f0d # v1
+        with:
+          esp_idf_version: v5.5.4
+          target: esp32s3
+          command: idf.py build
+      - name: Collect the images
+        run: python3 tools/panel.py --json package dist
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: unsigned-firmware
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    name: Sign and publish
+    needs: build
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - run: pip install "esptool==4.14.0"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: unsigned-firmware
+          path: dist
+      - name: Sign
+        env:
+          OTA_SIGNING_KEY: ${{ secrets.OTA_SIGNING_KEY }}
+        run: |
+          test -n "$OTA_SIGNING_KEY" || { echo "::error::OTA_SIGNING_KEY is not set"; exit 1; }
+          umask 077
+          printf '%s\n' "$OTA_SIGNING_KEY" > "$RUNNER_TEMP/key.pem"
+          espsecure.py sign_data --version 2 --keyfile "$RUNNER_TEMP/key.pem" \
+            --output "$RUNNER_TEMP/signed.bin" dist/smart_screen.bin
+          rm "$RUNNER_TEMP/key.pem"
+          mv "$RUNNER_TEMP/signed.bin" dist/smart_screen.bin
+      - name: Write the update manifest
+        run: |
+          printf '{"version":"%s","url":"https://github.com/%s/releases/download/%s/smart_screen.bin"}\n' \
+            "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" > dist/manifest.json
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --generate-notes --verify-tag

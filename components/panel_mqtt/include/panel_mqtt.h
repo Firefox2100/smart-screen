@@ -1,0 +1,224 @@
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <time.h>
+#include "esp_err.h"
+
+typedef struct {
+    char uri[192];
+    char username[64];
+    char password[128];
+} panel_broker_config_t;
+
+typedef struct {
+    bool valid;
+    bool stale;
+    double value;
+    char unit[4];
+    time_t observed;
+    int64_t live_received_us;
+} panel_reading_t;
+
+#define PANEL_LIGHT_COUNT 2
+typedef enum {
+    PANEL_DEVICE_UNKNOWN,
+    PANEL_DEVICE_ONLINE,
+    PANEL_DEVICE_STALE,
+    PANEL_DEVICE_OFFLINE,
+} panel_device_status_t;
+
+/* Monitored devices, one retained topic each: panel/v1/state/devices/<id>.
+ * The gateway words every device's summary, so the panel has no per-device parsing. */
+typedef enum {
+    PANEL_DEVICE_HOME_SERVER,
+    PANEL_DEVICE_AI_PC,
+    PANEL_DEVICE_NAS,
+    PANEL_DEVICE_UPS,
+    PANEL_DEVICE_ASA,
+    PANEL_DEVICE_PIHOLE,
+    PANEL_DEVICE_ROUTER,
+    PANEL_DEVICE_COUNT,
+} panel_device_id_t;
+
+typedef enum { PANEL_LEVEL_OK, PANEL_LEVEL_WARN, PANEL_LEVEL_BAD } panel_level_t;
+
+#define PANEL_GAUGE_MAX 3
+#define PANEL_FACT_MAX 8
+
+typedef struct {
+    char label[8];
+    bool available;
+    bool invert;  /* low is bad (a battery), instead of high */
+    float percent;
+    float warn;   /* percent at which the gauge turns amber / red */
+    float bad;
+} panel_gauge_t;
+
+typedef struct {
+    char label[17];
+    char value[41];
+} panel_fact_t;
+
+typedef struct {
+    panel_device_status_t status;
+    panel_level_t level;  /* the gateway's own judgement, e.g. WAN down or UPS on battery */
+    char headline[41];    /* optional status line, empty to use the generic one */
+    uint8_t gauge_count;
+    uint8_t fact_count;
+    panel_gauge_t gauges[PANEL_GAUGE_MAX];
+    panel_fact_t facts[PANEL_FACT_MAX];
+    time_t observed;
+    int64_t live_received_us;
+} panel_device_t;
+
+/* Recent gauge history from panel/v1/state/devices/<id>/history: whole percents, oldest
+ * first, PANEL_HISTORY_NONE where the gateway had no sample. Series match gauges by label. */
+#define PANEL_HISTORY_POINTS 48
+#define PANEL_HISTORY_NONE 255
+
+typedef struct {
+    char label[8];
+    uint8_t points[PANEL_HISTORY_POINTS];
+} panel_series_t;
+
+typedef struct {
+    uint16_t step_seconds;
+    uint8_t series_count;
+    uint32_t revision; /* changes whenever new history arrives */
+    panel_series_t series[PANEL_GAUGE_MAX];
+} panel_history_t;
+
+/* Electricity and gas from panel/v1/state/energy: use per calendar day, oldest first, ending today. */
+#define PANEL_ENERGY_DAYS 14
+
+typedef struct {
+    bool rates_available;
+    float rate_pence;     /* per kWh */
+    float standing_pence; /* per day */
+    float kwh[PANEL_ENERGY_DAYS];  /* NAN where unknown */
+    float cost[PANEL_ENERGY_DAYS]; /* pounds, estimated from today's rate; NAN where unknown */
+} panel_fuel_t;
+
+typedef struct {
+    panel_device_status_t status;
+    char tariff[25];
+    panel_fuel_t electricity;
+    panel_fuel_t gas;
+    time_t observed;
+    int64_t live_received_us;
+} panel_energy_t;
+
+/* To-do lists from panel/v1/state/todo/<slot>: open items first, then completed. */
+#define PANEL_TODO_LISTS 3
+#define PANEL_TODO_ITEMS 14
+
+typedef struct {
+    char text[33];
+    bool done;
+} panel_todo_item_t;
+
+typedef struct {
+    bool present;
+    char name[25];
+    uint8_t open;
+    uint8_t count;
+    panel_todo_item_t items[PANEL_TODO_ITEMS];
+    uint32_t revision; /* changes whenever the list arrives */
+} panel_todo_list_t;
+
+typedef enum {
+    PANEL_CAMERA_IDLE,
+    PANEL_CAMERA_QUEUED,
+    PANEL_CAMERA_CAPTURING,
+    PANEL_CAMERA_RECEIVING,
+    PANEL_CAMERA_SAVED,
+    PANEL_CAMERA_FAILED,
+} panel_camera_status_t;
+
+typedef struct {
+    panel_camera_status_t status;
+    char request_id[9];
+    char capture_id[17];
+    char error[24];
+    bool privacy_available;
+    bool privacy_enabled;
+    bool battery_available;
+    int battery_percent;
+    bool signal_available;
+    int rssi_dbm;
+    char ip[16];
+    uint32_t privacy_request_id;
+    uint32_t privacy_response_id;
+    bool privacy_response_confirmed;
+} panel_camera_t;
+
+typedef enum {
+    PANEL_LIGHT_NO_RESULT,
+    PANEL_LIGHT_CONFIRMED,
+    PANEL_LIGHT_FAILED,
+} panel_light_result_t;
+
+typedef struct {
+    panel_reading_t freshness;
+    bool on;
+    int brightness;
+    int hue;
+    int saturation;
+    uint32_t response_id;
+    panel_light_result_t result;
+} panel_light_t;
+
+typedef struct {
+    panel_reading_t freshness;
+    int current;
+    int target;
+    int min;
+    int max;
+    char mode[8];
+    char action[12];
+    uint32_t response_id;
+    panel_light_result_t result;
+} panel_heating_t;
+
+#define PANEL_TEMP_INVALID (-1000)
+
+typedef struct {
+    bool configured;
+    bool connected;
+    bool gateway_online;
+    panel_reading_t temperature;
+    panel_reading_t humidity;
+    panel_light_t lights[PANEL_LIGHT_COUNT];
+    panel_heating_t heating;
+    panel_camera_t camera;
+} panel_mqtt_state_t;
+
+esp_err_t panel_mqtt_init(void);
+bool panel_mqtt_configure(const panel_broker_config_t *config);
+/** Copy the active broker URI (never credentials: the URI format forbids them) or "" if unset. */
+void panel_mqtt_get_broker_uri(char *out, size_t size);
+panel_mqtt_state_t panel_mqtt_state(void);
+bool panel_mqtt_reading_is_stale(panel_reading_t reading, bool online);
+/** Copy one device's summary (a few hundred bytes, so it is not part of panel_mqtt_state()). */
+void panel_mqtt_get_device(panel_device_id_t id, panel_device_t *out);
+void panel_mqtt_get_history(panel_device_id_t id, panel_history_t *out);
+void panel_mqtt_get_energy(panel_energy_t *out);
+/** True when the energy summary is missing, offline, or older than 15 minutes. */
+bool panel_mqtt_energy_is_stale(const panel_energy_t *energy, bool online);
+/** Seconds since the energy summary was published, or -1 when unknown. */
+int32_t panel_mqtt_energy_age_seconds(const panel_energy_t *energy);
+void panel_mqtt_get_todo(unsigned slot, panel_todo_list_t *out);
+/** Complete or reopen the item with this text; the gateway confirms by republishing the list. */
+bool panel_mqtt_send_todo_toggle(unsigned slot, const char *text, bool done);
+bool panel_mqtt_send_todo_add(unsigned slot, const char *text);
+/** True when the device is not currently reporting fresh data (or the broker link is down). */
+bool panel_mqtt_device_is_stale(const panel_device_t *device, bool online);
+/** Seconds since the device's sample was taken, or -1 when unknown (clock unsynchronized). */
+int32_t panel_mqtt_device_age_seconds(const panel_device_t *device);
+bool panel_mqtt_send_light(unsigned index, uint32_t id, bool on, int brightness,
+                          int hue, int saturation);
+bool panel_mqtt_send_heating(uint32_t id, int target);
+bool panel_mqtt_request_camera_snapshot(uint32_t id);
+bool panel_mqtt_set_camera_privacy(uint32_t id, bool enabled);
