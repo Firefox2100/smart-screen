@@ -58,6 +58,26 @@ uv run --locked --env-file /path/to/private.env python gateway.py
 ```
 
 Omit `--env-file /path/to/private.env` if the variables are already exported.
+
+## Docker
+
+The `Dockerfile` builds a small image (Python 3.12, locked dependencies, runs as a
+non-root user) with no site-specific settings; configuration is the variables above.
+
+Releases publish it to `ghcr.io/firefox2100/smart-screen-gateway` (tags `X.Y.Z`, `X.Y`,
+`latest`), so you can skip building:
+
+```bash
+docker run -d --name panel-gateway --restart unless-stopped --network host \
+    --env-file /path/to/private.env ghcr.io/firefox2100/smart-screen-gateway:latest
+```
+
+To build it yourself: `docker build -t panel-gateway services/panel-gateway`.
+
+`--env-file` takes `NAME=value` lines without quotes. Use `--network host` when the
+broker or Home Assistant are only reachable on the host's networks. With
+`MQTT_CA_FILE`, mount the authority read-only and point the variable at the mounted
+path (`-v /path/broker_ca.pem:/certs/broker_ca.pem:ro`). Run only one gateway per broker.
 Run one instance per broker with the current client ID and topic layout.
 
 For a hardware smoke test, leave the gateway running on the development

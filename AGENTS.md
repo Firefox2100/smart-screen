@@ -144,8 +144,8 @@ As of 2026-12-21:
   (`mqtt_common.c`), topic routing (`mqtt_router.c`) and one `mqtt_<feature>.c` per feature
   with its own route table; a new feature adds a file and a table entry. Host tests are in
   `components/panel_mqtt/host_test`. All gateway access to Home Assistant goes through
-  `ha_client.py`. CI (`.github/workflows/ci.yml`) runs both test sets and a firmware build;
-  it has not run on GitHub yet.
+  `ha_client.py`. CI (`.github/workflows/ci.yml`) runs both test sets and a firmware build; green on GitHub 2026-12-22.
+  The repository is public (history squashed to one commit on 2026-12-22).
 - Security: Enterprise Wi-Fi requires a server domain and validates the certificate
   (a provisioned CA, else the public bundle); unverified on a real enterprise network.
   Older saved enterprise profiles are not used until re-entered. The broker can offer TLS
@@ -162,9 +162,10 @@ As of 2026-12-21:
   Verified on the board 2026-12-21 against a local HTTPS server: wrong-key and unsigned
   images rejected, a signed update installed and confirmed, a crashing one rolled back.
   Free internal RAM falls to about 8 KB during a download. The release workflow and a
-  download from GitHub are unverified (the repository must be public first), as are the
-  Settings update card and footer dot by eye. The user's signing key does not exist yet, so
-  the board currently runs an unsigned build that will refuse updates.
+  download from GitHub verified 2026-12-26 with v0.1.0 (publish needs approval in the
+  `release` environment, secret `OTA_SIGNING_KEY`, tags `v*` only); the Settings update card
+  and footer dot are unverified by eye. The board runs a build signed with that key and its
+  update address points at the repository's latest release.
 - The dashboard has Bedroom and Living room light tiles. Tap requests power;
   hold opens brightness and color settings. The development gateway exports
   reported state and confirms commands against a scoped Home Assistant
@@ -179,7 +180,9 @@ As of 2026-12-21:
   development. Its first slice publishes read-only ThermoPro state via MQTT.
   Live Home Assistant reads, retained Mosquitto state, and graceful offline
   availability are verified. It uses a fixed MQTT client ID; run only one
-  development gateway instance per broker. Continuous deployment is pending.
+  development gateway instance per broker. A `Dockerfile` builds and runs it (verified
+  2026-12-26 against the live broker and Home Assistant; the panel saw it online). The tag workflow
+  `gateway-image.yml` publishes it to ghcr.io; it is not in the Portainer stack yet.
 - Cameras belong on a dedicated page, not the main dashboard. The four-slot
   page has a Front Door C425 detail view and three unassigned slots. Capture is
   manual and on demand: the gateway requests one Home Assistant camera proxy
