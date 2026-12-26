@@ -163,9 +163,9 @@ As of 2026-12-21:
   images rejected, a signed update installed and confirmed, a crashing one rolled back.
   Free internal RAM falls to about 8 KB during a download. The release workflow and a
   download from GitHub verified 2026-12-26 with v0.1.0 (publish needs approval in the
-  `release` environment, secret `OTA_SIGNING_KEY`, tags `v*` only); the Settings update card
-  and footer dot are unverified by eye. The board runs a build signed with that key and its
-  update address points at the repository's latest release.
+  `release` environment, secret `OTA_SIGNING_KEY`, tags `v*` only). The user updated the panel to
+  v0.1.2 from its own Settings update card on 2026-12-26 with no issue. The board runs builds
+  signed with that key and its update address points at the repository's latest release.
 - The dashboard has Bedroom and Living room light tiles. Tap requests power;
   hold opens brightness and color settings. The development gateway exports
   reported state and confirms commands against a scoped Home Assistant
@@ -246,7 +246,10 @@ As of 2026-12-21:
   2026-12-26: authentication, `/detail` against the real printer while ready, the gateway module
   publishing it, and gateway and panel host tests. Not yet seen: a real print job, the off state on the
   printer, and the tile by eye. Device tables moved to PSRAM (internal RAM free rose to about 23 KB).
-  The serial number is not on the printer; discovery over UDP reports it (gateway README).
+  The serial number is not on the printer; discovery over UDP reports it (gateway README). Deployed
+  in gateway v0.1.2 and connected. The gateway host must be allowed to reach the printer on TCP 8898
+  (API) and 8080 (camera) through any firewall between them; a stack variable reaches the container
+  only if the Portainer compose file references it.
 - Cameras are a registry: the gateway's `cameras.py` holds camera sources (`front-door` through Home
   Assistant, `printer` over the printer's MJPEG stream; adding an ONVIF camera is one source class,
   one panel id and one slot row, see the gateway README). The panel's `captures[]` state is per
@@ -264,7 +267,7 @@ As of 2026-12-21:
   Dismiss and Dismiss all; the lists live in PSRAM (internal RAM is about 18 KB free). Verified
   2026-12-26 with a test publisher: the panel parsed the list on the serial log; gateway rules and
   panel parsing have host tests. The bell, banner and popup are unverified by eye until the user
-  confirms, and the image carrying `alerts.py` is not released or deployed yet.
+  confirms. Released and deployed in gateway v0.1.2.
 - To-do page: Home Assistant `todo.*` lists through the gateway (`todo.py`, state
   `panel/v1/state/todo/<slot>`, commands `panel/v1/command/todo`). Tap an item to complete or
   reopen it; "Add item" opens a keyboard. The panel only sends commands and redraws from the

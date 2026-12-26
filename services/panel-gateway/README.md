@@ -229,7 +229,8 @@ Energy and to-do topics:
 
 Printer (`printer.py`): a FlashForge Adventurer 5M / 5M Pro is read, never controlled, through its local
 HTTP API (`POST :8898/detail` with the serial number and check code). Keep it in LAN-only mode (firmware
-3.1.3 to 5.1.4 refuses the API otherwise). The serial number is not shown on the printer: the printer
+3.1.3 to 5.1.4 refuses the API otherwise). The gateway host must be able to reach the printer on TCP
+8898 (the API) and 8080 (the camera stream); allow exactly those two ports if a firewall sits between them. The serial number is not shown on the printer: the printer
 reports it over UDP discovery (send any datagram to its port 48899; the serial is 128 bytes at offset
 `0x92` of the 280-byte reply). It publishes the `printer` device summary below: headline
 (`Ready`, `Heating up`, `Printing 42% - 1h 13m left`, `Paused at 10%`, `Finished`, `Error <code>`), a PRINT

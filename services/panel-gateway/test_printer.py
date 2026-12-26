@@ -215,6 +215,16 @@ class SnapshotRegistryTests(unittest.TestCase):
         self.assertEqual(Image.open(io.BytesIO(image[1][1])).size, (480, 360))
         self.assertEqual(sent[-1][1].count("complete"), 1)
 
+    def test_only_jpeg_is_decoded(self):
+        import cameras
+        import io
+        from PIL import Image, UnidentifiedImageError
+        png = io.BytesIO()
+        Image.new("RGB", (8, 8)).save(png, "PNG")
+        with self.assertRaises(UnidentifiedImageError):
+            cameras.panel_thumbnail(png.getvalue())
+        self.assertTrue(cameras.panel_thumbnail(jpeg()).startswith(b"\xff\xd8"))
+
     def test_a_failing_source_reports_failure_not_a_crash(self):
         import cameras
 

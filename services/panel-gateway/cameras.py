@@ -50,7 +50,8 @@ def camera_state(cache, entities, camera_ip, observed):
 
 
 def panel_thumbnail(source, size=(640, 360), quality=78):
-    with Image.open(io.BytesIO(source)) as opened:
+    # Cameras only ever send JPEG, so no other decoder is allowed to touch the bytes.
+    with Image.open(io.BytesIO(source), formats=["JPEG"]) as opened:
         if opened.width < 1 or opened.height < 1 or opened.width > 4096 or opened.height > 3072:
             raise ValueError("camera image dimensions are outside the supported range")
         if opened.width * opened.height > 12_582_912:

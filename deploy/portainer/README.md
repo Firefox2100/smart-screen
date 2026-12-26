@@ -24,7 +24,13 @@ stack's **Environment variables** section before deploying:
 
 The `panel-gateway` service uses host networking (as Home Assistant does, so it can reach it
 through the host firewall and any Tailscale address) and the broker's published port
-`localhost:1883` with the gateway account above, so nothing else is needed for MQTT. Define these as stack variables too
+`localhost:1883` with the gateway account above, so nothing else is needed for MQTT.
+
+A stack variable only reaches the container if the compose file references it as `${NAME}`. If you keep
+an edited copy of the compose file in Portainer's editor, copy any new variable lines from
+[`compose.yaml`](compose.yaml) into it when you upgrade, or the feature stays off with no error.
+
+Define these as stack variables too
 (descriptions are in [`services/panel-gateway/README.md`](../../services/panel-gateway/README.md)):
 
 - Required, or the stack will not deploy: `HA_URL` (the server's address, for example
