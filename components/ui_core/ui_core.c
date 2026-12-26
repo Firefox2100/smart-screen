@@ -3,6 +3,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 
+#include "ui_idle.h"
 #include "ui_nav.h"
 #include "ui_pages.h"
 #include "ui_theme.h"
@@ -25,6 +26,7 @@ void ui_core_init(void)
     page_cameras_create();
     page_energy_create();
     page_todo_create();
+    ui_idle_init();
     ESP_LOGI("ui_core", "pages built: %u KB internal RAM, %u KB PSRAM free",
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));

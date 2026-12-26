@@ -58,8 +58,11 @@ void app_main(void)
 
     board_display_t board = {0};
     ESP_ERROR_CHECK(board_waveshare_7b_init(&board));
-    ESP_ERROR_CHECK(board_waveshare_7b_set_brightness(settings_store_get()->brightness));
     (void)storage_service_init();
+    /* After the SD mount, which writes the expander's output register: that write restores the backlight
+     * level the expander held before this reset, so a brightness written earlier is lost and a panel
+     * reset while dimmed (idle clock) stayed dim. The expander is not reset by a software reset. */
+    ESP_ERROR_CHECK(board_waveshare_7b_set_brightness(settings_store_get()->brightness));
 
     esp_lv_adapter_config_t adapter_config = ESP_LV_ADAPTER_DEFAULT_CONFIG();
     adapter_config.task_stack_size = 12 * 1024;

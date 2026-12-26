@@ -138,6 +138,7 @@ const ui_alerts_summary_t *ui_alerts_poll(void)
     }
     panel_mqtt_get_alerts(&snapshot);
     summary.count = snapshot.count;
+    summary.top = snapshot.count ? &snapshot.items[0] : NULL;
     summary.worst = PANEL_ALERT_INFO;
     for (unsigned i = 0; i < snapshot.count; ++i) {
         if (snapshot.items[i].severity > summary.worst) summary.worst = snapshot.items[i].severity;

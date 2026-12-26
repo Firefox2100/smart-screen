@@ -201,6 +201,14 @@ esp_err_t board_waveshare_7b_set_brightness(uint8_t percent)
     return io_expander_write(IO_EXPANDER_PWM_REGISTER, pwm);
 }
 
+esp_err_t board_waveshare_7b_set_backlight(bool on)
+{
+    if (!initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    return io_expander_set(IO_EXPANDER_BACKLIGHT_ENABLE, on);
+}
+
 esp_err_t board_waveshare_7b_mount_sd(const char *mount_path)
 {
     if (!initialized || mount_path == NULL || mount_path[0] != '/') {

@@ -204,11 +204,8 @@ bool panel_mqtt_configure(const panel_broker_config_t *config)
 
 esp_err_t panel_mqtt_init(void)
 {
-    /* The panel clock and the gateway's observed_at values both use UTC. */
-    if (setenv("TZ", "UTC0", 1) != 0) {
-        return ESP_ERR_NO_MEM;
-    }
-    tzset();
+    /* The local time zone is the user's (settings_store); gateway timestamps are UTC and parsed with
+     * panel_timegm, so they do not depend on it. */
     config_queue = xQueueCreate(1, sizeof(panel_broker_config_t));
     command_queue = xQueueCreate(PANEL_LIGHT_COUNT + 2, sizeof(command_t));
     if (!config_queue || !command_queue) {

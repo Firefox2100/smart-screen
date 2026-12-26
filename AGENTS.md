@@ -268,6 +268,29 @@ As of 2026-12-21:
   2026-12-26 with a test publisher: the panel parsed the list on the serial log; gateway rules and
   panel parsing have host tests. The bell, banner and popup are unverified by eye until the user
   confirms. Released and deployed in gateway v0.1.2.
+- Weather: the gateway's `weather.py` turns a Home Assistant `weather.*` entity (Google Weather here) and its
+  hourly and daily forecasts into `panel/v1/state/weather` (`HA_WEATHER_ENTITY`; contract in the gateway
+  README). The panel parses it in `mqtt_weather.c`; `ui_weather.c` draws the condition icons from LVGL
+  primitives and provides the Home weather card (full width under Climate and Heating), the footer badge
+  (every page) and the forecast popup, all opened by tapping. The Home page's climate card is a two-ring gauge
+  (temperature outside, humidity inside), the heating card a target ring around a current-temperature ring
+  and tapping that card replaces the old Adjust button. The panel drops MQTT messages of 1 KB or more, so the
+  hourly forecast travels as parallel arrays. Confirmed working on the panel 2026-12-26 (card, popup, badge).
+- Idle clock (`ui_idle.c`): after `idle_minutes` without a touch (NVS key `idle_min`, default 5, 0 = never,
+  Settings card with minus/plus and a Preview button) a black screen on the top layer shows a white
+  seven-segment clock drawn from bars, the date, a one-line weather summary (hidden when stale) and the most
+  severe alert with a count. It dims the backlight to 30 % of the saved value, drifts a few pixels each minute
+  against burn-in, its colon blinks (half a second on, half off), and any touch dismisses it without reaching
+  the page beneath. Confirmed working on the panel 2026-12-26.
+- Night mode (`night_on`, `night_s`, `night_e` in NVS; Settings card with a switch and From/To hours, off by
+  default, 22:00 to 07:00 once on): while the idle screen would show, local hours inside the night window
+  turn the backlight off instead of showing the clock (touch to wake; it is consumed, not passed on). Night
+  starting or ending while idle switches between off and the clock. With the idle time at 0 neither ever
+  shows; the Preview button always shows the clock. Confirmed working on the panel 2026-12-26.
+- Time zone: Settings has a drop-down of 38 zones (`settings_store.c` table of POSIX TZ rules, DST included;
+  NVS key `tz`, default UTC). The rule is applied to the C library, so the footer, idle clock and `%Z`
+  follow it. Gateway timestamps are parsed with `panel_timegm`, which ignores the zone (host test). Pick
+  your zone once after updating; the display shows UTC until then.
 - To-do page: Home Assistant `todo.*` lists through the gateway (`todo.py`, state
   `panel/v1/state/todo/<slot>`, commands `panel/v1/command/todo`). Tap an item to complete or
   reopen it; "Add item" opens a keyboard. The panel only sends commands and redraws from the
@@ -331,6 +354,10 @@ As of 2026-12-21:
   local `sdkconfig` after changing defaults. Deferred smoothness experiments: larger bounce
   buffer, 30 MHz pixel clock (needs visual check), LVGL direct mode, content-only slides.
 - Display output and touch navigation are physically confirmed.
+- The I/O expander keeps its registers across an ESP32 software reset (no reset line is documented; only a
+  power cycle clears it), and the SD mount's output-register write undoes an earlier brightness write, so
+  `app_main` sets the saved brightness after `storage_service_init`. Verified 2026-12-26: a reset while the
+  idle clock had dimmed the panel now comes up bright.
 - The CH422G backlight PWM is active-low. The firmware maps the public setting
   so a larger percentage means a brighter screen; the corrected direction is
   physically confirmed.

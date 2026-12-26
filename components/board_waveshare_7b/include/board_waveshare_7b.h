@@ -28,6 +28,9 @@ typedef struct {
 
 esp_err_t board_waveshare_7b_init(board_display_t *display);
 esp_err_t board_waveshare_7b_set_brightness(uint8_t percent);
+/** Switch the backlight itself off or on (the level set above is kept by the expander, but write it again after
+ *  turning the light back on: the expander's output-register writes disturb it). */
+esp_err_t board_waveshare_7b_set_backlight(bool on);
 esp_err_t board_waveshare_7b_mount_sd(const char *mount_path);
 
 #ifdef __cplusplus

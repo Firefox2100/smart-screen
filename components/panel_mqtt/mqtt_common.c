@@ -103,8 +103,22 @@ bool panel_json_timestamp(const cJSON *root, time_t *out)
     if (!tail || strcmp(tail, "+00:00")) {
         return false;
     }
-    *out = mktime(&timestamp);
+    *out = panel_timegm(&timestamp);
     return true;
+}
+
+time_t panel_timegm(const struct tm *utc)
+{
+    /* Days from the civil date (proleptic Gregorian), then add the time of day. */
+    long year = utc->tm_year + 1900L;
+    const long month = utc->tm_mon + 1;
+    year -= month <= 2;
+    const long era = (year >= 0 ? year : year - 399) / 400;
+    const long yoe = year - era * 400;
+    const long doy = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + utc->tm_mday - 1;
+    const long doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    const long days = era * 146097 + doe - 719468;
+    return (time_t)(days * 86400L + utc->tm_hour * 3600L + utc->tm_min * 60L + utc->tm_sec);
 }
 
 bool panel_valid_request_id(const char *value)

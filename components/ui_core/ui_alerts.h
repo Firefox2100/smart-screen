@@ -13,6 +13,7 @@
 typedef struct {
     unsigned count;
     panel_alert_severity_t worst; /* meaningful only when count > 0 */
+    const panel_alert_t *top;     /* the most severe alert, NULL when none; valid until the next poll */
 } ui_alerts_summary_t;
 
 /** Refresh from the latest list, show a banner for any new critical alert, and summarise. */

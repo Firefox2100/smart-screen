@@ -113,6 +113,59 @@ typedef struct {
     int64_t live_received_us;
 } panel_energy_t;
 
+/* Weather from panel/v1/state/weather: current conditions, 24 hourly and up to 7 daily entries.
+ * Temperatures are tenths of a degree Celsius, PANEL_WX_NONE where the gateway sent none. */
+#define PANEL_WEATHER_HOURS 24
+#define PANEL_WEATHER_DAYS 7
+#define PANEL_WX_NONE INT16_MIN
+
+typedef enum {
+    PANEL_WX_UNKNOWN,
+    PANEL_WX_SUNNY,
+    PANEL_WX_CLEAR_NIGHT,
+    PANEL_WX_PARTLY_CLOUDY,
+    PANEL_WX_CLOUDY,
+    PANEL_WX_RAIN,
+    PANEL_WX_POURING,
+    PANEL_WX_SNOW,
+    PANEL_WX_SLEET,
+    PANEL_WX_STORM,
+    PANEL_WX_FOG,
+    PANEL_WX_WINDY,
+} panel_wx_condition_t;
+
+typedef struct {
+    panel_wx_condition_t condition;
+    int16_t temp, feels;      /* tenths of a degree, or PANEL_WX_NONE */
+    int8_t humidity;          /* percent, -1 unknown */
+    int16_t wind, gust;       /* km/h, -1 unknown */
+    int8_t uv;                /* -1 unknown */
+} panel_wx_now_t;
+
+typedef struct {
+    panel_wx_condition_t condition;
+    int16_t temp;  /* tenths of a degree, or PANEL_WX_NONE */
+    int8_t hour;   /* local hour of day */
+    int8_t rain;   /* chance of rain in percent, -1 unknown */
+} panel_wx_hour_t;
+
+typedef struct {
+    panel_wx_condition_t condition;
+    int16_t high, low; /* tenths of a degree, or PANEL_WX_NONE */
+    int8_t rain;       /* percent, -1 unknown */
+    char name[4];      /* "Sat" */
+} panel_wx_day_t;
+
+typedef struct {
+    panel_device_status_t status;
+    panel_wx_now_t now;
+    uint8_t hour_count, day_count;
+    panel_wx_hour_t hours[PANEL_WEATHER_HOURS];
+    panel_wx_day_t days[PANEL_WEATHER_DAYS];
+    time_t observed;
+    int64_t live_received_us;
+} panel_weather_t;
+
 /* To-do lists from panel/v1/state/todo/<slot>: open items first, then completed. */
 #define PANEL_TODO_LISTS 3
 #define PANEL_TODO_ITEMS 14
@@ -252,6 +305,13 @@ bool panel_mqtt_reading_is_stale(panel_reading_t reading, bool online);
 void panel_mqtt_get_device(panel_device_id_t id, panel_device_t *out);
 void panel_mqtt_get_history(panel_device_id_t id, panel_history_t *out);
 void panel_mqtt_get_energy(panel_energy_t *out);
+void panel_mqtt_get_weather(panel_weather_t *out);
+/** True when the gateway reports weather with a current temperature. */
+bool panel_mqtt_weather_has_now(const panel_weather_t *weather);
+/** True when the weather is missing, offline, or older than 30 minutes. */
+bool panel_mqtt_weather_is_stale(const panel_weather_t *weather, bool online);
+/** Display text for a condition ("Light rain" style, at most 15 characters). */
+const char *panel_mqtt_weather_text(panel_wx_condition_t condition);
 /** True when the energy summary is missing, offline, or older than 15 minutes. */
 bool panel_mqtt_energy_is_stale(const panel_energy_t *energy, bool online);
 /** Seconds since the energy summary was published, or -1 when unknown. */

@@ -177,6 +177,7 @@ services:
       HA_ENERGY_GAS_STANDING_ENTITY: ${HA_ENERGY_GAS_STANDING_ENTITY:-}
       HA_ENERGY_TARIFF_ENTITY: ${HA_ENERGY_TARIFF_ENTITY:-}
       HA_TODO_ENTITIES: ${HA_TODO_ENTITIES:-}
+      HA_WEATHER_ENTITY: ${HA_WEATHER_ENTITY:-}
       # FlashForge printer (all three, or none): its address, serial number and 8-character check code.
       FLASHFORGE_HOST: ${FLASHFORGE_HOST:-}
       FLASHFORGE_SERIAL: ${FLASHFORGE_SERIAL:-}

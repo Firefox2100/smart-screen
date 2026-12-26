@@ -21,6 +21,7 @@ a private dotenv file outside the repository:
 | `HA_CAMERA_FRONT_DOOR_IP` | Optional camera IPv4 address; keep site-specific values in a private dotenv file |
 | `HA_ENERGY_ELECTRICITY_ENTITY`, `HA_ENERGY_GAS_ENTITY` | Optional cumulative kWh meter sensors (E.ON Next integration); daily use comes from their long-term statistics |
 | `HA_ENERGY_{ELECTRICITY,GAS}_RATE_ENTITY`, `..._STANDING_ENTITY`, `HA_ENERGY_TARIFF_ENTITY` | Optional unit-rate (GBP/kWh), standing-charge (GBP/day) and tariff-name sensors |
+| `HA_WEATHER_ENTITY` | Optional `weather.*` entity; its current state plus hourly and daily forecasts become `panel/v1/state/weather` |
 | `HA_TODO_ENTITIES` | Optional comma-separated `todo.*` entities (up to three lists) |
 | `FLASHFORGE_HOST`, `FLASHFORGE_SERIAL`, `FLASHFORGE_CHECK_CODE` | Optional, all three together: a FlashForge Adventurer 5M / 5M Pro's address, serial number and 8-character check code (the Device ID beside its LAN-only switch). See *Printer* below |
 | `HA_ROUTER_CPU_ENTITY` | Optional ASUSWRT CPU usage sensor |
@@ -208,6 +209,14 @@ Energy and to-do topics:
   plus the standing charge, so exact only for flat tariffs), rate and standing charge in pence,
   and the tariff name. It is built every five minutes from Home Assistant's long-term daily
   statistics, so the gateway stores nothing and history starts the day the sensors were added.
+- `panel/v1/state/weather` (retained, about 750 bytes, every ten minutes) carries `now` (condition `c`, temperature
+  `t`, `feels`, humidity `hum`, wind and gust km/h, `uv`), `hours` (24 consecutive hours as parallel arrays: `h` the
+  local hour of the first, temperatures `t`, rain chance `p` percent, and `c` one condition character per hour, see
+  `HOUR_CODES`) and up to 7 `days` (`d` weekday, `hi`, `lo`, `p`, `c`). Temperatures are Celsius, converted from the
+  entity's units; conditions are Home Assistant's, anything else becomes `unknown`; missing values are omitted or
+  `null`. The panel drops any message of 1 KB or more, so the gateway trims days before exceeding 1000 bytes. It
+  asks the entity's `weather.get_forecasts` service, so any integration with forecasts works, and the panel needs
+  no time zone because hours and weekdays are already local.
 - `panel/v1/state/todo/<slot>` (retained, slot 0-2) carries one list: name, open count and up to
   14 items of at most 32 characters, open items first. `panel/v1/command/todo` completes, reopens
   (`{"id","slot","text","done"}`) or adds (`{"id","slot","add"}`) an item; the gateway matches

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "esp_err.h"
@@ -10,6 +11,11 @@ extern "C" {
 
 typedef struct {
     uint8_t brightness;
+    uint8_t idle_minutes; /* show the idle clock after this many minutes without a touch; 0 = never */
+    uint8_t night_on;     /* 1: while idle at night the screen turns off instead of showing the clock */
+    uint8_t night_start;  /* local hour 0-23 the night begins */
+    uint8_t night_end;    /* local hour 0-23 the night ends; night spans midnight when end < start */
+    uint8_t timezone;     /* index into settings_store_timezone(); 0 is UTC */
 } app_settings_t;
 
 typedef enum {
@@ -57,6 +63,15 @@ const char *settings_store_get_update_url(void);
 esp_err_t settings_store_set_update_url(const char *url);
 const app_settings_t *settings_store_get(void);
 esp_err_t settings_store_set_brightness(uint8_t brightness);
+esp_err_t settings_store_set_idle_minutes(uint8_t minutes); /* 0 to 240 */
+/** Night mode: between the two local hours (across midnight when end < start) idle turns the screen off. */
+esp_err_t settings_store_set_night(bool on, uint8_t start_hour, uint8_t end_hour);
+
+/* Time zones the panel offers, each with a POSIX rule that includes its daylight saving changes.
+ * The rule is applied to the C library (TZ), so localtime_r and strftime "%Z" follow it. */
+unsigned settings_store_timezone_count(void);
+const char *settings_store_timezone_name(unsigned index); /* "London", NULL out of range */
+esp_err_t settings_store_set_timezone(uint8_t index);
 const wifi_profile_t *settings_store_get_wifi(void);
 esp_err_t settings_store_set_wifi(const wifi_profile_t *profile);
 esp_err_t settings_store_clear_wifi(void);

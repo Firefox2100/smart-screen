@@ -197,6 +197,27 @@ static void test_energy(void)
     CHECK(isnan(energy.electricity.kwh[PANEL_ENERGY_DAYS - 2]) && isnan(energy.gas.kwh[0]));
 }
 
+static void test_weather(void)
+{
+    CHECK(deliver("panel/v1/state/weather",
+                  "{\"status\":\"online\",\"now\":{\"c\":\"rainy\",\"t\":11.6,\"feels\":-2.4,\"hum\":87,\"wind\":21},"
+                  "\"hours\":{\"h\":23,\"t\":[5.1,null],\"p\":[30],\"c\":\"n?\"},"
+                  "\"days\":[{\"d\":\"Sat\",\"hi\":11.6,\"lo\":4.1,\"p\":75,\"c\":\"rainy\"},{\"d\":\"Toolong\"}]}", true));
+    panel_weather_t weather;
+    panel_mqtt_get_weather(&weather);
+    CHECK(weather.status == PANEL_DEVICE_ONLINE && weather.now.condition == PANEL_WX_RAIN);
+    CHECK(weather.now.temp == 116 && weather.now.feels == -24 && weather.now.humidity == 87);
+    CHECK(weather.now.gust == -1 && weather.now.uv == -1);
+    CHECK(weather.hour_count == 2 && weather.hours[0].hour == 23 && weather.hours[0].rain == 30);
+    CHECK(weather.hours[0].condition == PANEL_WX_CLEAR_NIGHT && weather.hours[0].temp == 51 && weather.hours[1].hour == 0);
+    CHECK(weather.hours[1].condition == PANEL_WX_UNKNOWN && weather.hours[1].temp == PANEL_WX_NONE && weather.hours[1].rain == -1);
+    CHECK(weather.day_count == 1 && !strcmp(weather.days[0].name, "Sat") && weather.days[0].low == 41);
+    CHECK(!strcmp(panel_mqtt_weather_text(PANEL_WX_STORM), "Thunderstorm"));
+    CHECK(deliver("panel/v1/state/weather", "{\"status\":\"offline\"}", true));
+    panel_mqtt_get_weather(&weather);
+    CHECK(weather.status == PANEL_DEVICE_OFFLINE && weather.hour_count == 0 && weather.now.temp == PANEL_WX_NONE);
+}
+
 static void test_todo(void)
 {
     CHECK(deliver("panel/v1/state/todo/0",
@@ -244,9 +265,32 @@ static void test_alerts(void)
     CHECK(!panel_mqtt_send_alert_dismiss("x\"y")); /* ids that need escaping are refused */
 }
 
+static void test_timestamps_ignore_the_local_zone(void)
+{
+    /* The user's zone (with daylight saving) must not shift gateway timestamps. */
+    setenv("TZ", "GMT0BST,M3.5.0/1,M10.5.0", 1);
+    tzset();
+    const struct {
+        struct tm utc;
+        time_t expected;
+    } cases[] = {
+        {{.tm_year = 126, .tm_mon = 6, .tm_mday = 1, .tm_hour = 12}, 1782907200},
+        {{.tm_year = 99, .tm_mon = 11, .tm_mday = 31, .tm_hour = 23, .tm_min = 59, .tm_sec = 59}, 946684799},
+        {{.tm_year = 128, .tm_mon = 1, .tm_mday = 29, .tm_sec = 1}, 1835395201},
+    };
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) CHECK(panel_timegm(&cases[i].utc) == cases[i].expected);
+    cJSON *root = cJSON_Parse("{\"observed_at\":\"2026-07-01T12:00:00+00:00\"}");
+    time_t parsed = 0;
+    CHECK(root && panel_json_timestamp(root, &parsed) && parsed == 1782907200);
+    cJSON_Delete(root);
+    setenv("TZ", "UTC0", 1);
+    tzset();
+}
+
 int main(void)
 {
     setenv("TZ", "UTC0", 1);
+    test_timestamps_ignore_the_local_zone();
     test_routing();
     test_gateway_heartbeat();
     test_devices();
@@ -254,6 +298,7 @@ int main(void)
     test_home();
     test_camera();
     test_energy();
+    test_weather();
     test_todo();
     test_alerts();
     printf(failures ? "%d check(s) failed\n" : "panel_mqtt host tests passed\n", failures);

@@ -36,7 +36,7 @@ static panel_reading_t parse_reading(const cJSON *root, const char *name, bool t
     if (!tail || strcmp(tail, "+00:00")) {
         return result;
     }
-    result.observed = mktime(&timestamp);
+    result.observed = panel_timegm(&timestamp);
     result.valid = true;
     result.stale = !strcmp(status, "stale");
     result.value = value->valuedouble;
@@ -57,7 +57,7 @@ static void update_lights(const cJSON *root, bool retained)
             .live_received_us = retained ? 0 : esp_timer_get_time(),
         };
         if (freshness.valid) {
-            freshness.observed = mktime(&timestamp);
+            freshness.observed = panel_timegm(&timestamp);
         }
         bool on = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(light, "on"));
         int brightness = panel_json_int(light, "brightness", 1, 100);
@@ -111,7 +111,7 @@ static void update_heating(const cJSON *root, bool retained)
     heating.freshness.valid = tail && !strcmp(tail, "+00:00") && mode &&
                              cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root, "available"));
     if (heating.freshness.valid) {
-        heating.freshness.observed = mktime(&timestamp);
+        heating.freshness.observed = panel_timegm(&timestamp);
         heating.freshness.live_received_us = retained ? 0 : esp_timer_get_time();
         strlcpy(heating.mode, mode, sizeof(heating.mode));
         strlcpy(heating.action, action ? action : "", sizeof(heating.action));

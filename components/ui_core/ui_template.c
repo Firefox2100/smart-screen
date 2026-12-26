@@ -8,6 +8,7 @@
 #include "ota_service.h"
 #include "ui_alerts.h"
 #include "ui_device_info.h"
+#include "ui_weather.h"
 #include "ui_status.h"
 #include "ui_theme.h"
 
@@ -34,6 +35,7 @@ typedef struct {
     lv_obj_t *bell;
     lv_obj_t *badge;
     lv_obj_t *badge_count;
+    lv_obj_t *weather;
 } footer_widgets_t;
 
 static footer_widgets_t footers[MAX_PAGES];
@@ -177,7 +179,7 @@ static void refresh_footers(lv_timer_t *timer)
     struct tm local;
     if (localtime_r(&now, &local) && local.tm_year + 1900 >= MIN_VALID_YEAR) {
         strftime(time_text, sizeof(time_text), "%H:%M", &local);
-        strftime(date_text, sizeof(date_text), "%a %d %b  UTC", &local);
+        strftime(date_text, sizeof(date_text), "%a %d %b  %Z", &local);
     }
 
     ota_status_t ota;
@@ -187,8 +189,10 @@ static void refresh_footers(lv_timer_t *timer)
     snprintf(count_text, sizeof(count_text), alerts->count > 9 ? "9+" : "%u", alerts->count);
     const lv_color_t alert_color = alerts->worst == PANEL_ALERT_CRIT ? UI_COLOR_BAD :
                                    alerts->worst == PANEL_ALERT_WARN ? UI_COLOR_WARN : UI_COLOR_ACCENT;
+    const panel_weather_t *weather = ui_weather_snapshot();
     for (unsigned i = 0; i < footer_count; ++i) {
         const footer_widgets_t *f = &footers[i];
+        if (weather) ui_weather_badge_refresh(f->weather, weather, mqtt.connected && mqtt.gateway_online);
         if (f->update_dot) ui_hidden_set(f->update_dot, !ota.available[0]);
         ui_text_color_set(f->bell, alerts->count ? alert_color : UI_COLOR_MUTED);
         ui_hidden_set(f->badge, alerts->count == 0);
@@ -292,6 +296,8 @@ static void create_footer(lv_obj_t *screen, const ui_page_config_t *config)
     lv_obj_center(badge_count);
     ui_hidden_set(badge, true);
 
+    lv_obj_t *weather_badge = ui_weather_badge_create(footer, 600, 130, UI_FOOTER_HEIGHT - 2);
+
     lv_obj_t *time_label = create_label(footer, &lv_font_montserrat_24, UI_COLOR_TEXT);
     lv_obj_set_style_text_align(time_label, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_set_width(time_label, 220);
@@ -304,7 +310,7 @@ static void create_footer(lv_obj_t *screen, const ui_page_config_t *config)
 
     if (f) {
         *f = (footer_widgets_t){wifi_icon, wifi_text, server_dot, server_text, time_label, date_label,
-                               update_dot, bell, badge, badge_count};
+                               update_dot, bell, badge, badge_count, weather_badge};
         footer_count++;
     } else {
         ESP_LOGE("ui_template", "footer table full (%d): this page's footer will not update", MAX_PAGES);

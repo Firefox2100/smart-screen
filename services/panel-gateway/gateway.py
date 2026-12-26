@@ -17,6 +17,7 @@ from home_assistant import AVAILABILITY_TOPIC, HomeAssistantStream
 from printer import PrinterCamera, run as run_printer
 from lights import LightCommands
 from todo import TodoLists
+from weather import run as run_weather
 
 LOG = logging.getLogger("panel-gateway")
 
@@ -90,6 +91,7 @@ def main():
             "gas_standing": "HA_ENERGY_GAS_STANDING_ENTITY",
             "tariff": "HA_ENERGY_TARIFF_ENTITY",
         }, "sensor")
+        weather_entity = entity(os.environ.get("HA_WEATHER_ENTITY", ""), "weather")
         todo_entities = [entity(item.strip(), "todo")
                          for item in os.environ.get("HA_TODO_ENTITIES", "").split(",") if item.strip()]
         printer = tuple(os.environ.get(name, "") for name in
@@ -165,6 +167,9 @@ def main():
     if energy_entities:
         workers.append(Thread(target=run_energy, args=(ha, energy_entities, client, watched, stopped),
                               name="energy", daemon=True))
+    if weather_entity:
+        workers.append(Thread(target=run_weather, args=(ha, weather_entity, client, watched, stopped),
+                              name="weather", daemon=True))
     if all(printer):
         workers.append(Thread(target=run_printer, args=(client, watched, stopped, *printer),
                               name="printer", daemon=True))

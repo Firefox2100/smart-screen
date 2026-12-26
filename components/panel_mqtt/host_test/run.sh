@@ -11,5 +11,5 @@ ${CC:-cc} -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -Werr
     -I"$here/stubs" -I"$component" -I"$component/include" -I"$cjson" \
     "$here/test_panel_mqtt.c" "$component/mqtt_common.c" "$component/mqtt_router.c" \
     "$component/mqtt_home.c" "$component/mqtt_camera.c" "$component/mqtt_devices.c" \
-    "$component/mqtt_energy.c" "$component/mqtt_todo.c" "$component/mqtt_alerts.c" "$cjson/cJSON.c" -lm -o "$out/test"
+    "$component/mqtt_energy.c" "$component/mqtt_weather.c" "$component/mqtt_todo.c" "$component/mqtt_alerts.c" "$cjson/cJSON.c" -lm -o "$out/test"
 "$out/test"

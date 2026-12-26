@@ -29,6 +29,8 @@ bool panel_json_number(const cJSON *object, const char *key, double min, double 
 bool panel_json_string(const cJSON *item, char *out, size_t size);
 /** Parse root.observed_at, "YYYY-MM-DDTHH:MM:SS+00:00". */
 bool panel_json_timestamp(const cJSON *root, time_t *out);
+/** UTC broken-down time to time_t, whatever the local time zone (mktime would apply it). */
+time_t panel_timegm(const struct tm *utc);
 bool panel_valid_request_id(const char *value); /* eight lowercase hex digits */
 /** Seconds since a sample time, or -1 when it or the wall clock is unknown. */
 int32_t panel_age_seconds(time_t observed);
@@ -49,6 +51,7 @@ extern const panel_route_t panel_home_routes[];
 extern const panel_route_t panel_camera_routes[];
 extern const panel_route_t panel_device_routes[];
 extern const panel_route_t panel_energy_routes[];
+extern const panel_route_t panel_weather_routes[];
 extern const panel_route_t panel_todo_routes[];
 extern const panel_route_t panel_alert_routes[];
 

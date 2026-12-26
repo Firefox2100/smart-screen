@@ -11,6 +11,7 @@
 #include "ui_status.h"
 #include "ui_template.h"
 #include "ui_theme.h"
+#include "ui_weather.h"
 
 /*
  * Home dashboard. Three columns over the template's content area:
@@ -34,6 +35,13 @@
 #define LIGHTS_PAD_R UI_SIDE_TAB_CONTENT_INSET
 #define LIGHT_GAP 16
 #define LIGHT_H ((CARD_HEIGHT - LIGHT_GAP) / 2)
+/* Climate and heating share a row; the weather card runs under both of them. */
+#define ROW_H 262
+#define WEATHER_Y (CARD_TOP + ROW_H + 16)
+#define WEATHER_H (CARD_TOP + CARD_HEIGHT - WEATHER_Y)
+#define RING_OUTER 176
+#define RING_INNER 124
+#define RING_TOP 66
 
 #define TEMP_GAUGE_MIN 0
 #define TEMP_GAUGE_MAX 400 /* tenths of a degree */
@@ -42,9 +50,9 @@ static lv_obj_t *home_screen;
 static lv_obj_t *climate_chip;
 static lv_obj_t *temp_arc;
 static lv_obj_t *temp_value;
-static lv_obj_t *temp_unit;
+static lv_obj_t *climate_caption; /* "Temp | Humidity", or Stale */
 static lv_obj_t *humidity_value;
-static lv_obj_t *humidity_bar;
+static lv_obj_t *humidity_arc;
 static lv_obj_t *light_states[PANEL_LIGHT_COUNT];
 static lv_obj_t *light_swatches[PANEL_LIGHT_COUNT];
 static lv_obj_t *light_bars[PANEL_LIGHT_COUNT];
@@ -68,9 +76,7 @@ static lv_obj_t *heating_target_arc;
 static lv_obj_t *heating_current_arc;
 static lv_obj_t *heating_target_value;
 static lv_obj_t *heating_current_value;
-static lv_obj_t *heating_min_label;
-static lv_obj_t *heating_max_label;
-static lv_obj_t *heating_adjust;
+static lv_obj_t *heating_card; /* tapping it opens the target dialog */
 static lv_obj_t *heating_popup;
 static lv_obj_t *heating_draft_label;
 static lv_obj_t *heating_apply;
@@ -351,11 +357,11 @@ static void set_chip(lv_obj_t *chip, const char *text, lv_color_t color)
 }
 
 /* 270-degree read-only gauge, open at the bottom. */
-static lv_obj_t *create_gauge(lv_obj_t *card, int size, int width, int y, int min, int max)
+static lv_obj_t *create_gauge(lv_obj_t *card, int size, int width, int top, int min, int max)
 {
     lv_obj_t *arc = lv_arc_create(card);
     lv_obj_set_size(arc, size, size);
-    lv_obj_align(arc, LV_ALIGN_TOP_MID, 0, y + (250 - size) / 2);
+    lv_obj_align(arc, LV_ALIGN_TOP_MID, 0, top);
     lv_arc_set_rotation(arc, 135);
     lv_arc_set_bg_angles(arc, 0, 270);
     lv_arc_set_range(arc, min, max);
@@ -467,8 +473,6 @@ static void refresh_heating(panel_mqtt_state_t state)
     if (has_range) {
         lv_arc_set_range(heating_target_arc, h.min, h.max);
         lv_arc_set_range(heating_current_arc, h.min, h.max);
-        lv_label_set_text_fmt(heating_min_label, "%d°", h.min / 10);
-        lv_label_set_text_fmt(heating_max_label, "%d°", h.max / 10);
     }
     int target = has_range && h.target != PANEL_TEMP_INVALID ? clamp_int(h.target, h.min, h.max) : 0;
     int current = has_range && h.current != PANEL_TEMP_INVALID ? clamp_int(h.current, h.min, h.max) : 0;
@@ -513,10 +517,10 @@ static void refresh_heating(panel_mqtt_state_t state)
     }
 
     if (heating_can_adjust(state)) {
-        lv_obj_remove_state(heating_adjust, LV_STATE_DISABLED);
+        lv_obj_remove_state(heating_card, LV_STATE_DISABLED);
         if (heating_popup) lv_obj_remove_state(heating_apply, LV_STATE_DISABLED);
     } else {
-        lv_obj_add_state(heating_adjust, LV_STATE_DISABLED);
+        lv_obj_add_state(heating_card, LV_STATE_DISABLED);
         if (heating_popup) lv_obj_add_state(heating_apply, LV_STATE_DISABLED);
     }
 }
@@ -534,19 +538,18 @@ static void refresh_climate(lv_timer_t *timer)
     if (temp_ok) {
         lv_color_t color = temperature_color(t.value);
         lv_label_set_text_fmt(temp_value, "%.1f", t.value);
-        lv_label_set_text(temp_unit, t.unit[0] ? t.unit : "°C");
         lv_arc_set_value(temp_arc, clamp_int((int)(t.value * 10.0 + 0.5), TEMP_GAUGE_MIN, TEMP_GAUGE_MAX));
         lv_obj_set_style_arc_color(temp_arc, color, LV_PART_INDICATOR);
     } else {
         lv_label_set_text(temp_value, "--.-");
-        lv_label_set_text(temp_unit, t.valid ? "stale" : "°C");
         lv_arc_set_value(temp_arc, TEMP_GAUGE_MIN);
     }
+    ui_label_set(climate_caption, t.valid && !temp_ok ? "Stale" : "Temp  |  Humidity");
 
     panel_reading_t hum = state.humidity;
     bool hum_ok = hum.valid && !panel_mqtt_reading_is_stale(hum, online);
     lv_label_set_text_fmt(humidity_value, hum_ok ? "%.0f %%" : "-- %%", hum.value);
-    lv_bar_set_value(humidity_bar, hum_ok ? clamp_int((int)(hum.value + 0.5), 0, 100) : 0, LV_ANIM_OFF);
+    lv_arc_set_value(humidity_arc, hum_ok ? clamp_int((int)(hum.value + 0.5), 0, 100) : 0);
 
     if (temp_ok || hum_ok) {
         set_chip(climate_chip, "Live", UI_COLOR_OK);
@@ -558,6 +561,8 @@ static void refresh_climate(lv_timer_t *timer)
 
     refresh_lights(state);
     refresh_heating(state);
+    const panel_weather_t *weather = ui_weather_snapshot();
+    if (weather) ui_weather_card_refresh(weather, online);
 }
 
 /* ---- construction ---------------------------------------------------- */
@@ -580,45 +585,36 @@ static lv_obj_t *create_card(lv_obj_t *content, int x, int y, int width, int hei
 
 static void build_climate(lv_obj_t *content)
 {
-    lv_obj_t *card = create_card(content, CLIMATE_X, CARD_TOP, CLIMATE_W, CARD_HEIGHT,
-                                 "Climate", "Bedroom", NULL);
+    lv_obj_t *card = create_card(content, CLIMATE_X, CARD_TOP, CLIMATE_W, ROW_H, "Climate", "Bedroom", NULL);
     climate_chip = add_chip(card);
 
-    temp_arc = create_gauge(card, 230, 16, 66, TEMP_GAUGE_MIN, TEMP_GAUGE_MAX);
-    temp_value = add_centered(card, &lv_font_montserrat_48, UI_COLOR_TEXT, "--.-", 180, 0, 150);
-    temp_unit = add_centered(card, &lv_font_montserrat_20, UI_COLOR_MUTED, "°C", 100, 0, 208);
-    add_centered(card, &lv_font_montserrat_14, UI_COLOR_MUTED, "0°", 40, -78, 276);
-    add_centered(card, &lv_font_montserrat_14, UI_COLOR_MUTED, "40°", 40, 78, 276);
-
-    lv_obj_t *label = add_label(card, &lv_font_montserrat_16, UI_COLOR_MUTED, "Humidity");
-    lv_obj_set_pos(label, 20, 332);
-    humidity_value = add_label(card, &lv_font_montserrat_20, UI_COLOR_TEXT, "-- %");
-    lv_obj_align(humidity_value, LV_ALIGN_TOP_RIGHT, -20, 328);
-    humidity_bar = create_bar(card, CLIMATE_W - 40, 14);
-    lv_obj_set_pos(humidity_bar, 20, 366);
-    lv_obj_set_style_bg_color(humidity_bar, lv_color_hex(0x4fd1c5), LV_PART_INDICATOR);
+    temp_arc = create_gauge(card, RING_OUTER, 14, RING_TOP, TEMP_GAUGE_MIN, TEMP_GAUGE_MAX);
+    humidity_arc = create_gauge(card, RING_INNER, 10, RING_TOP + (RING_OUTER - RING_INNER) / 2, 0, 100);
+    lv_obj_set_style_arc_color(humidity_arc, lv_color_hex(0x4fd1c5), LV_PART_INDICATOR);
+    temp_value = add_centered(card, &lv_font_montserrat_32, UI_COLOR_TEXT, "--.-", 100, 0, 122);
+    humidity_value = add_centered(card, &lv_font_montserrat_16, lv_color_hex(0x4fd1c5), "-- %", 100, 0, 164);
+    climate_caption = add_centered(card, &lv_font_montserrat_14, UI_COLOR_MUTED, "Temp  |  Humidity", 140, 0, 226);
 }
 
 static void build_heating(lv_obj_t *content)
 {
-    lv_obj_t *card = create_card(content, HEATING_X, CARD_TOP, HEATING_W, CARD_HEIGHT,
+    lv_obj_t *card = create_card(content, HEATING_X, CARD_TOP, HEATING_W, ROW_H,
                                  "Heating", "Bedroom  |  Unknown", &heating_mode);
+    heating_card = card;
     heating_chip = add_chip(card);
+    lv_obj_set_clickable(card, true);
+    lv_obj_set_style_bg_color(card, UI_COLOR_SURFACE_ALT, LV_STATE_PRESSED);
+    lv_obj_add_event_cb(card, open_heating, LV_EVENT_CLICKED, NULL);
 
-    heating_target_arc = create_gauge(card, 250, 16, 66, 50, 320);
+    heating_target_arc = create_gauge(card, RING_OUTER, 14, RING_TOP, 50, 320);
     lv_obj_set_style_arc_color(heating_target_arc, UI_COLOR_HEAT, LV_PART_INDICATOR);
-    heating_current_arc = create_gauge(card, 190, 8, 66, 50, 320);
+    heating_current_arc = create_gauge(card, RING_INNER, 10, RING_TOP + (RING_OUTER - RING_INNER) / 2, 50, 320);
     lv_obj_set_style_arc_color(heating_current_arc, UI_COLOR_ACCENT, LV_PART_INDICATOR);
 
-    add_centered(card, &lv_font_montserrat_14, UI_COLOR_HEAT, "TARGET", 120, 0, 150);
-    heating_target_value = add_centered(card, &lv_font_montserrat_48, UI_COLOR_TEXT, "--.-", 180, 0, 170);
-    heating_current_value = add_centered(card, &lv_font_montserrat_16, UI_COLOR_ACCENT, "Now --.-", 160, 0, 228);
-    heating_min_label = add_centered(card, &lv_font_montserrat_14, UI_COLOR_MUTED, "", 40, -88, 296);
-    heating_max_label = add_centered(card, &lv_font_montserrat_14, UI_COLOR_MUTED, "", 40, 88, 296);
-
-    heating_adjust = ui_button_create(card, "Adjust target", HEATING_W - 40, 54);
-    lv_obj_align(heating_adjust, LV_ALIGN_BOTTOM_MID, 0, -20);
-    lv_obj_add_event_cb(heating_adjust, open_heating, LV_EVENT_CLICKED, NULL);
+    add_centered(card, &lv_font_montserrat_14, UI_COLOR_HEAT, "TARGET", 100, 0, 112);
+    heating_target_value = add_centered(card, &lv_font_montserrat_32, UI_COLOR_TEXT, "--.-", 100, 0, 128);
+    heating_current_value = add_centered(card, &lv_font_montserrat_14, UI_COLOR_ACCENT, "Now --.-", 100, 0, 168);
+    add_centered(card, &lv_font_montserrat_14, UI_COLOR_MUTED, "Tap to adjust", 140, 0, 226);
 }
 
 static void build_lights(lv_obj_t *content)
@@ -674,6 +670,7 @@ static void build_content(lv_obj_t *content)
     build_climate(content);
     build_heating(content);
     build_lights(content);
+    ui_weather_card_create(content, CLIMATE_X, WEATHER_Y, HEATING_X + HEATING_W - CLIMATE_X, WEATHER_H);
 }
 
 void page_home_create(void)

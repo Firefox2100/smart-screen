@@ -6,6 +6,7 @@
 #include "panel_mqtt.h"
 #include "ota_service.h"
 #include "settings_store.h"
+#include "ui_idle.h"
 #include "ui_nav.h"
 #include "ui_pages.h"
 #include "ui_status.h"
@@ -19,6 +20,19 @@ static const char *TAG = "ui_settings";
 
 static lv_obj_t *settings_screen;
 static lv_obj_t *brightness_value;
+/* Stepper buttons change a value at once; flash is written once the taps stop. */
+#define SAVE_DELAY_MS 1500
+
+static lv_obj_t *idle_value;
+static lv_obj_t *night_start_value;
+static lv_obj_t *night_end_value;
+static lv_obj_t *night_switch;
+static lv_timer_t *night_save_timer;
+static bool night_pending_on;
+static uint8_t night_pending_start, night_pending_end;
+static lv_timer_t *idle_save_timer;
+static uint8_t idle_pending; /* shown on the card; written to flash once taps stop */
+static const uint8_t idle_choices[] = {0, 1, 2, 5, 10, 15, 30, 60};
 static lv_obj_t *wifi_summary;
 static lv_obj_t *broker_summary;
 static lv_obj_t *broker_editor;
@@ -41,6 +55,97 @@ static void brightness_changed(lv_event_t *event)
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Preview brightness: %s", esp_err_to_name(err));
     }
+}
+
+static unsigned idle_choice_index(uint8_t minutes)
+{
+    unsigned best = 0;
+    for (unsigned i = 0; i < sizeof(idle_choices); ++i) {
+        if (idle_choices[i] <= minutes) best = i;
+    }
+    return best;
+}
+
+static void show_idle_value(uint8_t minutes)
+{
+    if (minutes) lv_label_set_text_fmt(idle_value, "%u min", minutes);
+    else lv_label_set_text(idle_value, "Never");
+}
+
+/* (Re)start a one-shot save timer; the callback clears its slot and deletes the timer. */
+static void save_soon(lv_timer_t **slot, lv_timer_cb_t callback)
+{
+    if (*slot) lv_timer_reset(*slot);
+    else *slot = lv_timer_create(callback, SAVE_DELAY_MS, NULL);
+}
+
+static void persist_idle(lv_timer_t *timer)
+{
+    idle_save_timer = NULL;
+    lv_timer_delete(timer);
+    esp_err_t err = settings_store_set_idle_minutes(idle_pending);
+    if (err != ESP_OK) ESP_LOGE(TAG, "Persist idle time: %s", esp_err_to_name(err));
+}
+
+static void idle_step(lv_event_t *event)
+{
+    const int direction = lv_event_get_user_data(event) ? 1 : -1;
+    int index = (int)idle_choice_index(idle_pending) + direction;
+    if (index < 0 || index >= (int)sizeof(idle_choices)) return;
+    idle_pending = idle_choices[index];
+    show_idle_value(idle_pending);
+    save_soon(&idle_save_timer, persist_idle);
+}
+
+static void zone_changed(lv_event_t *event)
+{
+    const uint16_t selected = lv_dropdown_get_selected(lv_event_get_target_obj(event));
+    esp_err_t err = settings_store_set_timezone((uint8_t)selected);
+    if (err != ESP_OK) ESP_LOGE(TAG, "Persist time zone: %s", esp_err_to_name(err));
+}
+
+static void show_night_values(void)
+{
+    lv_label_set_text_fmt(night_start_value, "%02u:00", night_pending_start);
+    lv_label_set_text_fmt(night_end_value, "%02u:00", night_pending_end);
+    const lv_color_t color = night_pending_on ? UI_COLOR_ACCENT : UI_COLOR_MUTED;
+    lv_obj_set_style_text_color(night_start_value, color, 0);
+    lv_obj_set_style_text_color(night_end_value, color, 0);
+}
+
+static void persist_night(lv_timer_t *timer)
+{
+    night_save_timer = NULL;
+    lv_timer_delete(timer);
+    esp_err_t err = settings_store_set_night(night_pending_on, night_pending_start, night_pending_end);
+    if (err != ESP_OK) ESP_LOGE(TAG, "Persist night mode: %s", esp_err_to_name(err));
+}
+
+static void night_changed(void)
+{
+    show_night_values();
+    save_soon(&night_save_timer, persist_night);
+}
+
+/* user data: 0 start earlier, 1 start later, 2 end earlier, 3 end later */
+static void night_step(lv_event_t *event)
+{
+    const uintptr_t which = (uintptr_t)lv_event_get_user_data(event);
+    uint8_t *hour = which < 2 ? &night_pending_start : &night_pending_end;
+    *hour = (uint8_t)((*hour + (which & 1 ? 1 : 23)) % 24);
+    night_changed();
+}
+
+static void night_toggled(lv_event_t *event)
+{
+    night_pending_on = lv_obj_has_state(lv_event_get_target_obj(event), LV_STATE_CHECKED);
+    night_changed();
+}
+
+static void idle_preview(lv_event_t *event)
+{
+    (void)event;
+    ui_idle_show();
 }
 
 static void brightness_released(lv_event_t *event)
@@ -257,6 +362,90 @@ void page_settings_create(void)
     lv_obj_add_event_cb(slider, brightness_changed, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_add_event_cb(slider, brightness_released, LV_EVENT_RELEASED, NULL);
     update_brightness_label(settings_store_get()->brightness);
+
+    lv_obj_t *idle_card = create_setting_card(list, "Idle clock", "Clock, date, weather and alerts on a dark screen");
+    lv_obj_t *more = ui_button_create(idle_card, "+", 64, 54);
+    lv_obj_align(more, LV_ALIGN_RIGHT_MID, -20, 0);
+    lv_obj_add_event_cb(more, idle_step, LV_EVENT_CLICKED, (void *)1);
+    idle_value = lv_label_create(idle_card);
+    lv_obj_set_width(idle_value, 110);
+    lv_obj_set_style_text_align(idle_value, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_color(idle_value, UI_COLOR_ACCENT, 0);
+    lv_obj_align(idle_value, LV_ALIGN_RIGHT_MID, -94, 0);
+    lv_obj_t *less = ui_button_create(idle_card, "-", 64, 54);
+    lv_obj_align(less, LV_ALIGN_RIGHT_MID, -214, 0);
+    lv_obj_add_event_cb(less, idle_step, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *preview = ui_button_create(idle_card, "Preview", 130, 54);
+    lv_obj_align(preview, LV_ALIGN_RIGHT_MID, -294, 0);
+    lv_obj_add_event_cb(preview, idle_preview, LV_EVENT_CLICKED, NULL);
+    idle_pending = settings_store_get()->idle_minutes;
+    show_idle_value(idle_pending);
+
+    lv_obj_t *night_card = create_setting_card(list, "Night mode", "Screen off instead of the clock");
+    const struct {
+        const char *text;
+        int x;
+        uintptr_t id;
+    } night_buttons[] = {{"-", -472, 0}, {"+", -298, 1}, {"-", -194, 2}, {"+", -20, 3}};
+    for (unsigned i = 0; i < 4; ++i) {
+        lv_obj_t *button = ui_button_create(night_card, night_buttons[i].text, 64, 54);
+        lv_obj_align(button, LV_ALIGN_RIGHT_MID, night_buttons[i].x, 0);
+        lv_obj_add_event_cb(button, night_step, LV_EVENT_CLICKED, (void *)night_buttons[i].id);
+    }
+    night_start_value = lv_label_create(night_card);
+    lv_obj_set_width(night_start_value, 110);
+    lv_obj_set_style_text_align(night_start_value, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(night_start_value, LV_ALIGN_RIGHT_MID, -368, 8);
+    night_end_value = lv_label_create(night_card);
+    lv_obj_set_width(night_end_value, 110);
+    lv_obj_set_style_text_align(night_end_value, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(night_end_value, LV_ALIGN_RIGHT_MID, -90, 8);
+    lv_obj_t *from = lv_label_create(night_card);
+    lv_label_set_text(from, "From");
+    lv_obj_set_style_text_font(from, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(from, UI_COLOR_MUTED, 0);
+    lv_obj_align_to(from, night_start_value, LV_ALIGN_OUT_TOP_MID, 0, -2);
+    lv_obj_t *to = lv_label_create(night_card);
+    lv_label_set_text(to, "To");
+    lv_obj_set_style_text_font(to, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(to, UI_COLOR_MUTED, 0);
+    lv_obj_align_to(to, night_end_value, LV_ALIGN_OUT_TOP_MID, 0, -2);
+    night_switch = lv_switch_create(night_card);
+    lv_obj_align(night_switch, LV_ALIGN_RIGHT_MID, -560, 0);
+    lv_obj_add_event_cb(night_switch, night_toggled, LV_EVENT_VALUE_CHANGED, NULL);
+    night_pending_on = settings_store_get()->night_on;
+    night_pending_start = settings_store_get()->night_start;
+    night_pending_end = settings_store_get()->night_end;
+    if (night_pending_on) lv_obj_add_state(night_switch, LV_STATE_CHECKED);
+    show_night_values();
+
+    lv_obj_t *zone_card = create_setting_card(list, "Time zone", "Daylight saving follows the zone's rules");
+    lv_obj_t *zone = lv_dropdown_create(zone_card);
+    char *names = lv_malloc(settings_store_timezone_count() * 40);
+    if (names) {
+        names[0] = '\0';
+        for (unsigned i = 0; i < settings_store_timezone_count(); ++i) {
+            if (i) strcat(names, "\n");
+            strcat(names, settings_store_timezone_name(i));
+        }
+        lv_dropdown_set_options(zone, names); /* LVGL keeps its own copy */
+        lv_free(names);
+    }
+    lv_dropdown_set_selected(zone, settings_store_get()->timezone);
+    lv_obj_set_size(zone, 360, 54);
+    lv_obj_align(zone, LV_ALIGN_RIGHT_MID, -20, 0);
+    lv_obj_set_style_text_font(zone, &lv_font_montserrat_20, 0);
+    lv_obj_set_style_text_color(zone, UI_COLOR_TEXT, 0);
+    lv_obj_set_style_bg_color(zone, UI_COLOR_SURFACE_ALT, 0);
+    lv_obj_set_style_border_color(zone, UI_COLOR_BORDER, 0);
+    lv_obj_t *zone_list = lv_dropdown_get_list(zone);
+    lv_obj_set_style_text_font(zone_list, &lv_font_montserrat_20, 0);
+    lv_obj_set_style_text_color(zone_list, UI_COLOR_TEXT, 0);
+    lv_obj_set_style_bg_color(zone_list, UI_COLOR_SURFACE_ALT, 0);
+    lv_obj_set_style_border_color(zone_list, UI_COLOR_BORDER, 0);
+    lv_obj_set_style_bg_color(zone_list, UI_COLOR_ACCENT_SURFACE, LV_PART_SELECTED | LV_STATE_CHECKED);
+    lv_obj_set_style_max_height(zone_list, 300, 0);
+    lv_obj_add_event_cb(zone, zone_changed, LV_EVENT_VALUE_CHANGED, NULL);
 
     lv_obj_t *wifi_card = create_setting_card(list, "Wi-Fi", "Not configured");
     wifi_summary = lv_obj_get_child(wifi_card, 1);
