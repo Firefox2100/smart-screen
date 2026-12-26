@@ -172,6 +172,36 @@ static void test_todo(void)
     CHECK(!panel_mqtt_send_todo_add(0, "line\nbreak"));
 }
 
+static void test_alerts(void)
+{
+    CHECK(deliver("panel/v1/state/alerts",
+                  "{\"alerts\":[{\"id\":\"ups-battery\",\"sev\":\"crit\",\"t\":\"UPS on battery, 62%\",\"at\":1800000000},"
+                  "{\"id\":\"Bad Id\",\"sev\":\"warn\",\"t\":\"dropped\",\"at\":1},"
+                  "{\"id\":\"nas-offline\",\"sev\":\"loud\",\"t\":\"dropped\",\"at\":1},"
+                  "{\"id\":\"heating\",\"sev\":\"warn\",\"t\":\"Heating is not responding\"}]}", true));
+    panel_alerts_t list;
+    panel_mqtt_get_alerts(&list);
+    CHECK(list.present && list.count == 2 && list.revision == 1);
+    CHECK(!strcmp(list.items[0].id, "ups-battery") && list.items[0].severity == PANEL_ALERT_CRIT);
+    CHECK(!strcmp(list.items[0].text, "UPS on battery, 62%") && list.items[0].at == 1800000000);
+    CHECK(list.items[1].severity == PANEL_ALERT_WARN && list.items[1].at == 0); /* no time: shown without age */
+
+    CHECK(deliver("panel/v1/state/alerts", "{\"alerts\":[]}", false)); /* all clear */
+    panel_mqtt_get_alerts(&list);
+    CHECK(list.present && list.count == 0 && list.revision == 2);
+    CHECK(deliver("panel/v1/state/alerts", "{\"alerts\":5}", false)); /* malformed: keep the last list */
+    panel_mqtt_get_alerts(&list);
+    CHECK(list.revision == 2);
+
+    go_online();
+    CHECK(panel_mqtt_send_alert_dismiss("ups-battery"));
+    CHECK(!strcmp(sent_topic, "panel/v1/command/alerts"));
+    CHECK(!strcmp(sent_payload, "{\"id\":\"0a1b2c3d\",\"dismiss\":\"ups-battery\"}"));
+    CHECK(panel_mqtt_send_alert_dismiss(NULL));
+    CHECK(!strcmp(sent_payload, "{\"id\":\"0a1b2c3d\",\"dismiss\":\"all\"}"));
+    CHECK(!panel_mqtt_send_alert_dismiss("x\"y")); /* ids that need escaping are refused */
+}
+
 int main(void)
 {
     setenv("TZ", "UTC0", 1);
@@ -182,6 +212,7 @@ int main(void)
     test_camera();
     test_energy();
     test_todo();
+    test_alerts();
     printf(failures ? "%d check(s) failed\n" : "panel_mqtt host tests passed\n", failures);
     return failures != 0;
 }

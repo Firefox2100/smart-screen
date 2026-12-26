@@ -50,6 +50,7 @@ extern const panel_route_t panel_camera_routes[];
 extern const panel_route_t panel_device_routes[];
 extern const panel_route_t panel_energy_routes[];
 extern const panel_route_t panel_todo_routes[];
+extern const panel_route_t panel_alert_routes[];
 
 /** The route matching a topic, or NULL. */
 const panel_route_t *panel_route_find(const char *topic, size_t length, const char **level,

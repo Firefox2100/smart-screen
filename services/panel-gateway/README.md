@@ -194,6 +194,19 @@ Energy and to-do topics:
   (`{"id","slot","text","done"}`) or adds (`{"id","slot","add"}`) an item; the gateway matches
   `text` against the list it last published, calls the Home Assistant `todo` service, then
   republishes the list and answers on `panel/v1/response/todo`. Lists are polled every 20 seconds.
+- `panel/v1/state/alerts` (retained) carries the active alerts, at most 8, most severe first:
+  `{"alerts":[{"id":"ups-battery","sev":"crit","t":"UPS on battery, 62%","at":1766740000}]}`
+  (`sev` is `crit`, `warn` or `info`; `t` is at most 40 characters; `at` is when the condition
+  became an alert, Unix seconds). `alerts.py` watches the state the gateway publishes and raises:
+  a device offline for 2 minutes (critical), a device with no recent data for 5 minutes or with a
+  `bad` level for 5 minutes, the UPS on battery (critical, at once), the front door camera battery
+  under 20% (critical under 10%), heating not responding for 5 minutes, and Home Assistant not
+  responding for 2 minutes. A rule is a small function in `alerts.py` that returns conditions, so a
+  new alert is one rule plus a test. `panel/v1/command/alerts` with `{"id","dismiss":"<alert id>"}`
+  or `"all"` hides an alert until its condition clears and returns, and the gateway answers on
+  `panel/v1/response/alerts`. Alert state is in memory, so after a gateway restart conditions that
+  still hold are raised again and earlier dismissals are forgotten; the first list is published a
+  minute after start so that a restart does not blank what the panel shows.
 
 Device topics (hosts, NAS, UPS, firewall, Pi-hole, router):
 

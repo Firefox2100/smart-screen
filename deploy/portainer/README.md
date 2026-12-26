@@ -1,7 +1,8 @@
 # Portainer deployment
 
 This stack deploys Home Assistant Container and an authenticated Mosquitto
-broker on the Ubuntu server. The panel gateway is not part of the stack yet.
+broker on the Ubuntu server, plus the panel gateway from
+`ghcr.io/firefox2100/smart-screen-gateway`.
 
 ## Portainer stack variables
 
@@ -18,6 +19,25 @@ stack's **Environment variables** section before deploying:
 | `MQTT_PANEL_USERNAME` | `smart-screen` |
 | `MQTT_PANEL_PASSWORD` | A third random password |
 | `MQTT_TLS_CERT_B64`, `MQTT_TLS_KEY_B64` | Optional; enable the TLS listeners (see below) |
+
+### Gateway variables
+
+The `panel-gateway` service uses host networking (as Home Assistant does, so it can reach it
+through the host firewall and any Tailscale address) and the broker's published port
+`localhost:1883` with the gateway account above, so nothing else is needed for MQTT. Define these as stack variables too
+(descriptions are in [`services/panel-gateway/README.md`](../../services/panel-gateway/README.md)):
+
+- Required, or the stack will not deploy: `HA_URL` (the server's address, for example
+  `http://SERVER_ADDRESS:8123`, never `localhost`), `HA_TOKEN`, `HA_TEMPERATURE_ENTITY`,
+  `HA_HUMIDITY_ENTITY`, `GRAFANA_QUERY_URL`, `GRAFANA_INSTANCE_ID`, `GRAFANA_GATEWAY_TOKEN`,
+  `GRAFANA_HOME_SERVER_INSTANCE`, `GRAFANA_AI_PC_INSTANCE`, `GRAFANA_AI_GPU_HOSTNAME`.
+- Optional, each switching a feature on when set: the `HA_*_ENTITY` variables for lights,
+  heating, camera, energy, to-do lists and the router, `HA_CAMERA_FRONT_DOOR_IP`,
+  `HA_TODO_ENTITIES` and `GRAFANA_POLL_SECONDS`.
+- `GATEWAY_VERSION`: image tag, `latest` by default; set `0.1.1` to pin it.
+
+Run only one gateway per broker (it uses a fixed MQTT client ID), so stop any gateway
+started by hand before deploying.
 
 Do not put the passwords in Git. Portainer substitutes them when it deploys the
 stack. The one-shot `mosquitto-init` service hashes them into Mosquitto's named
@@ -111,7 +131,7 @@ must not include deleting its volumes unless a full reset is intended.
 ## Broker permissions
 
 - Home Assistant can use `homeassistant/#` and `panel/v1/#`.
-- The future gateway can read and write all of `panel/v1/#`.
+- The gateway can read and write all of `panel/v1/#`.
 - The screen can read state, availability and command responses, and can write
   only commands and its own device status.
 

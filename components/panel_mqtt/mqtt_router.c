@@ -5,6 +5,7 @@
 
 static const panel_route_t *const tables[] = {
     panel_home_routes, panel_camera_routes, panel_device_routes, panel_energy_routes, panel_todo_routes,
+    panel_alert_routes,
 };
 
 static bool matches(const char *filter, const char *topic, size_t length, const char **level,

@@ -182,7 +182,9 @@ As of 2026-12-21:
   availability are verified. It uses a fixed MQTT client ID; run only one
   development gateway instance per broker. A `Dockerfile` builds and runs it (verified
   2026-12-26 against the live broker and Home Assistant; the panel saw it online). The tag workflow
-  `gateway-image.yml` publishes it to ghcr.io; it is not in the Portainer stack yet.
+  `gateway-image.yml` publishes it to ghcr.io. It runs in the Portainer stack (`panel-gateway`,
+  host networking: from a bridge network the host firewall drops traffic to Home Assistant)
+  since 2026-12-26; the panel saw it online and Home Assistant topics were published.
 - Cameras belong on a dedicated page, not the main dashboard. The four-slot
   page has a Front Door C425 detail view and three unassigned slots. Capture is
   manual and on demand: the gateway requests one Home Assistant camera proxy
@@ -237,6 +239,14 @@ As of 2026-12-21:
   (`energy.py`, `panel/v1/state/energy`); history starts when the sensors were added. Cost
   uses today's rate for every day, so it is an estimate. The built-in fonts lack the pound sign,
   so cost is shown as "GBP".
+- Alerts: the gateway's `alerts.py` turns the state it already publishes into at most 8 active
+  alerts (`panel/v1/state/alerts`; contract and rules in the gateway README) and handles
+  dismissals (`panel/v1/command/alerts`). The panel shows a bell with a count badge in every
+  footer (`ui_alerts`), a 12-second banner for each new critical alert, and a list popup with
+  Dismiss and Dismiss all; the lists live in PSRAM (internal RAM is about 18 KB free). Verified
+  2026-12-26 with a test publisher: the panel parsed the list on the serial log; gateway rules and
+  panel parsing have host tests. The bell, banner and popup are unverified by eye until the user
+  confirms, and the image carrying `alerts.py` is not released or deployed yet.
 - To-do page: Home Assistant `todo.*` lists through the gateway (`todo.py`, state
   `panel/v1/state/todo/<slot>`, commands `panel/v1/command/todo`). Tap an item to complete or
   reopen it; "Add item" opens a keyboard. The panel only sends commands and redraws from the

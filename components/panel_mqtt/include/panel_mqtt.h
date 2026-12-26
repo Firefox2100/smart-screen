@@ -128,6 +128,29 @@ typedef struct {
     uint32_t revision; /* changes whenever the list arrives */
 } panel_todo_list_t;
 
+/* Active alerts from panel/v1/state/alerts, most severe first (the gateway orders them). */
+#define PANEL_ALERTS 8
+
+typedef enum {
+    PANEL_ALERT_INFO,
+    PANEL_ALERT_WARN,
+    PANEL_ALERT_CRIT,
+} panel_alert_severity_t;
+
+typedef struct {
+    char id[25]; /* lowercase letters, digits and '-' */
+    panel_alert_severity_t severity;
+    char text[41];
+    time_t at; /* when the condition became active */
+} panel_alert_t;
+
+typedef struct {
+    bool present; /* a list has arrived since boot */
+    uint8_t count;
+    panel_alert_t items[PANEL_ALERTS];
+    uint32_t revision; /* changes whenever the list arrives */
+} panel_alerts_t;
+
 typedef enum {
     PANEL_CAMERA_IDLE,
     PANEL_CAMERA_QUEUED,
@@ -213,6 +236,9 @@ void panel_mqtt_get_todo(unsigned slot, panel_todo_list_t *out);
 /** Complete or reopen the item with this text; the gateway confirms by republishing the list. */
 bool panel_mqtt_send_todo_toggle(unsigned slot, const char *text, bool done);
 bool panel_mqtt_send_todo_add(unsigned slot, const char *text);
+void panel_mqtt_get_alerts(panel_alerts_t *out);
+/** Ask the gateway to hide one alert (its id), or every alert when id is NULL. */
+bool panel_mqtt_send_alert_dismiss(const char *id);
 /** True when the device is not currently reporting fresh data (or the broker link is down). */
 bool panel_mqtt_device_is_stale(const panel_device_t *device, bool online);
 /** Seconds since the device's sample was taken, or -1 when unknown (clock unsynchronized). */

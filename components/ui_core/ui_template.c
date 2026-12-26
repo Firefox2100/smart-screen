@@ -6,6 +6,7 @@
 
 #include "esp_log.h"
 #include "ota_service.h"
+#include "ui_alerts.h"
 #include "ui_device_info.h"
 #include "ui_status.h"
 #include "ui_theme.h"
@@ -30,6 +31,9 @@ typedef struct {
     lv_obj_t *time_label;
     lv_obj_t *date_label;
     lv_obj_t *update_dot; /* NULL where the button is not Settings */
+    lv_obj_t *bell;
+    lv_obj_t *badge;
+    lv_obj_t *badge_count;
 } footer_widgets_t;
 
 static footer_widgets_t footers[MAX_PAGES];
@@ -178,9 +182,20 @@ static void refresh_footers(lv_timer_t *timer)
 
     ota_status_t ota;
     ota_service_get_status(&ota);
+    const ui_alerts_summary_t *alerts = ui_alerts_poll();
+    char count_text[8];
+    snprintf(count_text, sizeof(count_text), alerts->count > 9 ? "9+" : "%u", alerts->count);
+    const lv_color_t alert_color = alerts->worst == PANEL_ALERT_CRIT ? UI_COLOR_BAD :
+                                   alerts->worst == PANEL_ALERT_WARN ? UI_COLOR_WARN : UI_COLOR_ACCENT;
     for (unsigned i = 0; i < footer_count; ++i) {
         const footer_widgets_t *f = &footers[i];
         if (f->update_dot) ui_hidden_set(f->update_dot, !ota.available[0]);
+        ui_text_color_set(f->bell, alerts->count ? alert_color : UI_COLOR_MUTED);
+        ui_hidden_set(f->badge, alerts->count == 0);
+        if (alerts->count) {
+            lv_obj_set_style_bg_color(f->badge, alert_color, 0);
+            ui_label_set(f->badge_count, count_text);
+        }
         lv_label_set_text(f->wifi_text, wifi_text);
         lv_obj_set_style_text_color(f->wifi_icon, ui_level_color(wifi_level), 0);
         lv_label_set_text(f->server_text, server_text);
@@ -202,6 +217,12 @@ static void open_device_info(lv_event_t *event)
 {
     (void)event;
     ui_device_info_open();
+}
+
+static void open_alerts(lv_event_t *event)
+{
+    (void)event;
+    ui_alerts_open();
 }
 
 static void create_footer(lv_obj_t *screen, const ui_page_config_t *config)
@@ -254,6 +275,23 @@ static void create_footer(lv_obj_t *screen, const ui_page_config_t *config)
         lv_obj_add_event_cb(action, config->action_cb, LV_EVENT_CLICKED, config->action_user_data);
     }
 
+    /* The alert bell sits just left of the date and clock; a badge shows how many alerts are active. */
+    lv_obj_t *bell_area = plain_obj(footer, UI_COLOR_SURFACE_ALT, 756, 2, 84, UI_FOOTER_HEIGHT - 2);
+    lv_obj_set_style_bg_opa(bell_area, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_bg_opa(bell_area, LV_OPA_COVER, LV_STATE_PRESSED);
+    lv_obj_set_clickable(bell_area, true);
+    lv_obj_add_event_cb(bell_area, open_alerts, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *bell = create_label(bell_area, &lv_font_montserrat_24, UI_COLOR_MUTED);
+    lv_label_set_text(bell, LV_SYMBOL_BELL);
+    lv_obj_align(bell, LV_ALIGN_CENTER, 0, 0);
+    lv_obj_t *badge = plain_obj(bell_area, UI_COLOR_BAD, 0, 0, 24, 24);
+    lv_obj_set_style_radius(badge, LV_RADIUS_CIRCLE, 0);
+    lv_obj_align(badge, LV_ALIGN_CENTER, 18, -14);
+    lv_obj_t *badge_count = create_label(badge, &lv_font_montserrat_14, UI_COLOR_BACKGROUND);
+    lv_label_set_text(badge_count, "0");
+    lv_obj_center(badge_count);
+    ui_hidden_set(badge, true);
+
     lv_obj_t *time_label = create_label(footer, &lv_font_montserrat_24, UI_COLOR_TEXT);
     lv_obj_set_style_text_align(time_label, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_set_width(time_label, 220);
@@ -266,7 +304,7 @@ static void create_footer(lv_obj_t *screen, const ui_page_config_t *config)
 
     if (f) {
         *f = (footer_widgets_t){wifi_icon, wifi_text, server_dot, server_text, time_label, date_label,
-                               update_dot};
+                               update_dot, bell, badge, badge_count};
         footer_count++;
     } else {
         ESP_LOGE("ui_template", "footer table full (%d): this page's footer will not update", MAX_PAGES);

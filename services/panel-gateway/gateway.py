@@ -8,6 +8,7 @@ from threading import Event, Thread
 
 import paho.mqtt.client as mqtt
 
+from alerts import AlertEngine
 from cameras import CameraSnapshots
 from energy import run as run_energy
 from devices import LEGACY_TOPICS
@@ -119,6 +120,8 @@ def main():
     }
     cameras = CameraSnapshots(ha, camera, client, stopped)
     todo = TodoLists(ha, todo_entities)
+    alerts = AlertEngine()
+    watched = alerts.watching(publish)  # state published through this is also seen by the alert rules
     broker_ready = Event()
 
     def connected(client, userdata, flags, reason, properties):
@@ -130,30 +133,33 @@ def main():
                 commands.connected(client, userdata, flags, reason, properties)
             cameras.connected(client, userdata, flags, reason, properties)
             todo.connected(client, userdata, flags, reason, properties)
+            alerts.connected(client, userdata, flags, reason, properties)
             broker_ready.set()
 
     def receive(client, userdata, message):
         commands.receive(client, userdata, message)
         cameras.receive(client, userdata, message)
         todo.receive(client, userdata, message)
+        alerts.receive(client, userdata, message)
 
     client.on_connect = connected
     client.on_message = receive
     client.connect_async(host, port, keepalive=20)
     client.loop_start()
     camera_worker = Thread(target=cameras.run, name="camera-snapshots", daemon=True)
-    grafana_worker = Thread(target=run_grafana_metrics, args=(client, publish, stopped),
+    grafana_worker = Thread(target=run_grafana_metrics, args=(client, watched, stopped),
                             name="grafana-metrics", daemon=True)
-    workers = [camera_worker, grafana_worker]
+    workers = [camera_worker, grafana_worker,
+               Thread(target=alerts.run, args=(client, publish, stopped), name="alerts", daemon=True)]
     if energy_entities:
-        workers.append(Thread(target=run_energy, args=(ha, energy_entities, client, publish, stopped),
+        workers.append(Thread(target=run_energy, args=(ha, energy_entities, client, watched, stopped),
                               name="energy", daemon=True))
     if todo_entities:
-        workers.append(Thread(target=todo.run, args=(client, publish, stopped), name="todo", daemon=True))
+        workers.append(Thread(target=todo.run, args=(client, watched, stopped), name="todo", daemon=True))
     for worker in workers:
         worker.start()
     try:
-        HomeAssistantStream(ha, sensors, commands, client, publish, stopped,
+        HomeAssistantStream(ha, sensors, commands, client, watched, stopped,
                             broker_ready, camera_details, router_entities).run()
     finally:
         stopped.set()

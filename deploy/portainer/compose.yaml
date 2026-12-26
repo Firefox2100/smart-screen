@@ -134,6 +134,59 @@ services:
       - mosquitto_config:/mosquitto/config:ro
       - mosquitto_data:/mosquitto/data
 
+  panel-gateway:
+    image: ghcr.io/firefox2100/smart-screen-gateway:${GATEWAY_VERSION:-latest}
+    container_name: panel-gateway
+    restart: unless-stopped
+    # Keep to one instance: the gateway uses a fixed MQTT client ID.
+    # Host networking, like Home Assistant: from a bridge network the host firewall drops
+    # traffic to the server's own ports (Home Assistant on 8123), so the gateway would time out.
+    network_mode: host
+    depends_on:
+      - mosquitto
+    environment:
+      MQTT_HOST: localhost # the broker's published port
+      MQTT_PORT: "1883"
+      MQTT_GATEWAY_USERNAME: ${MQTT_GATEWAY_USERNAME}
+      MQTT_GATEWAY_PASSWORD: ${MQTT_GATEWAY_PASSWORD}
+      # Required. HA_URL must be the server's address, not localhost (Home Assistant uses host networking).
+      HA_URL: ${HA_URL:?set HA_URL in the stack variables}
+      HA_TOKEN: ${HA_TOKEN:?set HA_TOKEN in the stack variables}
+      HA_TEMPERATURE_ENTITY: ${HA_TEMPERATURE_ENTITY:?set HA_TEMPERATURE_ENTITY in the stack variables}
+      HA_HUMIDITY_ENTITY: ${HA_HUMIDITY_ENTITY:?set HA_HUMIDITY_ENTITY in the stack variables}
+      GRAFANA_QUERY_URL: ${GRAFANA_QUERY_URL:?set GRAFANA_QUERY_URL in the stack variables}
+      GRAFANA_INSTANCE_ID: ${GRAFANA_INSTANCE_ID:?set GRAFANA_INSTANCE_ID in the stack variables}
+      GRAFANA_GATEWAY_TOKEN: ${GRAFANA_GATEWAY_TOKEN:?set GRAFANA_GATEWAY_TOKEN in the stack variables}
+      GRAFANA_HOME_SERVER_INSTANCE: ${GRAFANA_HOME_SERVER_INSTANCE:?set GRAFANA_HOME_SERVER_INSTANCE in the stack variables}
+      GRAFANA_AI_PC_INSTANCE: ${GRAFANA_AI_PC_INSTANCE:?set GRAFANA_AI_PC_INSTANCE in the stack variables}
+      GRAFANA_AI_GPU_HOSTNAME: ${GRAFANA_AI_GPU_HOSTNAME:?set GRAFANA_AI_GPU_HOSTNAME in the stack variables}
+      # Optional: leave unset to turn the matching feature off.
+      HA_HEATING_ENTITY: ${HA_HEATING_ENTITY:-}
+      HA_BEDROOM_LIGHT_ENTITY: ${HA_BEDROOM_LIGHT_ENTITY:-}
+      HA_LIVING_ROOM_LIGHT_ENTITY: ${HA_LIVING_ROOM_LIGHT_ENTITY:-}
+      HA_CAMERA_FRONT_DOOR_ENTITY: ${HA_CAMERA_FRONT_DOOR_ENTITY:-}
+      HA_CAMERA_FRONT_DOOR_PRIVACY_ENTITY: ${HA_CAMERA_FRONT_DOOR_PRIVACY_ENTITY:-}
+      HA_CAMERA_FRONT_DOOR_BATTERY_ENTITY: ${HA_CAMERA_FRONT_DOOR_BATTERY_ENTITY:-}
+      HA_CAMERA_FRONT_DOOR_RSSI_ENTITY: ${HA_CAMERA_FRONT_DOOR_RSSI_ENTITY:-}
+      HA_CAMERA_FRONT_DOOR_IP: ${HA_CAMERA_FRONT_DOOR_IP:-}
+      HA_ENERGY_ELECTRICITY_ENTITY: ${HA_ENERGY_ELECTRICITY_ENTITY:-}
+      HA_ENERGY_ELECTRICITY_RATE_ENTITY: ${HA_ENERGY_ELECTRICITY_RATE_ENTITY:-}
+      HA_ENERGY_ELECTRICITY_STANDING_ENTITY: ${HA_ENERGY_ELECTRICITY_STANDING_ENTITY:-}
+      HA_ENERGY_GAS_ENTITY: ${HA_ENERGY_GAS_ENTITY:-}
+      HA_ENERGY_GAS_RATE_ENTITY: ${HA_ENERGY_GAS_RATE_ENTITY:-}
+      HA_ENERGY_GAS_STANDING_ENTITY: ${HA_ENERGY_GAS_STANDING_ENTITY:-}
+      HA_ENERGY_TARIFF_ENTITY: ${HA_ENERGY_TARIFF_ENTITY:-}
+      HA_TODO_ENTITIES: ${HA_TODO_ENTITIES:-}
+      HA_ROUTER_CPU_ENTITY: ${HA_ROUTER_CPU_ENTITY:-}
+      HA_ROUTER_MEMORY_ENTITY: ${HA_ROUTER_MEMORY_ENTITY:-}
+      HA_ROUTER_DOWNLOAD_SPEED_ENTITY: ${HA_ROUTER_DOWNLOAD_SPEED_ENTITY:-}
+      HA_ROUTER_UPLOAD_SPEED_ENTITY: ${HA_ROUTER_UPLOAD_SPEED_ENTITY:-}
+      HA_ROUTER_UPTIME_ENTITY: ${HA_ROUTER_UPTIME_ENTITY:-}
+      HA_ROUTER_CPU_TEMPERATURE_ENTITY: ${HA_ROUTER_CPU_TEMPERATURE_ENTITY:-}
+      HA_ROUTER_CONNECTED_DEVICES_ENTITY: ${HA_ROUTER_CONNECTED_DEVICES_ENTITY:-}
+      HA_ROUTER_LAST_BOOT_ENTITY: ${HA_ROUTER_LAST_BOOT_ENTITY:-}
+      GRAFANA_POLL_SECONDS: ${GRAFANA_POLL_SECONDS:-}
+
 volumes:
   homeassistant_config:
   mosquitto_config:
