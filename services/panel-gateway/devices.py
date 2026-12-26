@@ -3,21 +3,23 @@
 Each device publishes one retained JSON object to ``panel/v1/state/devices/<id>``:
 
     {"status": "online|stale|offline", "observed_at": "<UTC ISO>",
-     "level": "ok|warn|bad",              # optional; judgement the panel cannot derive
+     "level": "ok|warn|bad|idle",         # optional; judgement the panel cannot derive; idle = not in use
      "headline": "Online - 4 devices",    # optional status line (<= 40 chars)
      "gauges": [{"label": "CPU", "value": 12.3, "kind": "load", "warn": 80, "bad": 90}],
      "facts": [["Root disk", "41% of 457 GiB"]]}
 
 Gauges are 0-100 percentages (``null`` means unavailable); ``kind`` is ``load`` (high is
-bad, the default) or ``level`` (low is bad, e.g. a battery). ``warn`` and ``bad`` override
-the default thresholds. The gateway words the facts, so the panel has no per-device code.
+bad, the default), ``level`` (low is bad, e.g. a battery) or ``progress`` (neutral: never turns
+amber or red, e.g. a print job). ``warn`` and ``bad`` override the default thresholds. A device
+that is switched off on purpose publishes ``level: idle`` (shown grey, never an alert).
+The gateway words the facts, so the panel has no per-device code.
 """
 
 import math
 from datetime import datetime, timezone
 
 TOPIC_PREFIX = "panel/v1/state/devices/"
-DEVICE_IDS = ("home-server", "ai-pc", "nas", "ups", "asa", "pihole", "router")
+DEVICE_IDS = ("home-server", "ai-pc", "nas", "ups", "asa", "pihole", "router", "printer")
 # Per-device topics used before the unified contract; cleared so stale retained copies go away.
 LEGACY_TOPICS = (
     "panel/v1/state/devices/host/home-server",

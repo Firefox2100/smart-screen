@@ -3,13 +3,23 @@
 
 #include <string.h>
 
+#include "esp_heap_caps.h"
 #include "esp_timer.h"
 
-static panel_device_t devices[PANEL_DEVICE_COUNT];     /* guarded by panel_state_lock */
-static panel_history_t histories[PANEL_DEVICE_COUNT];  /* guarded by panel_state_lock */
+/* About 6 KB in all, so it lives in PSRAM; allocated with the first message (the MQTT task is the
+ * only writer). Guarded by panel_state_lock. */
+static panel_device_t *devices;
+static panel_history_t *histories;
+
+static bool ensure_storage(void)
+{
+    if (!devices) devices = heap_caps_calloc(PANEL_DEVICE_COUNT, sizeof(*devices), MALLOC_CAP_SPIRAM);
+    if (!histories) histories = heap_caps_calloc(PANEL_DEVICE_COUNT, sizeof(*histories), MALLOC_CAP_SPIRAM);
+    return devices && histories;
+}
 
 static const char *const device_ids[PANEL_DEVICE_COUNT] = {
-    "home-server", "ai-pc", "nas", "ups", "asa", "pihole", "router",
+    "home-server", "ai-pc", "nas", "ups", "asa", "pihole", "router", "printer",
 };
 
 bool panel_mqtt_device_is_stale(const panel_device_t *device, bool online)
@@ -26,7 +36,7 @@ bool panel_mqtt_device_is_stale(const panel_device_t *device, bool online)
 
 void panel_mqtt_get_device(panel_device_id_t id, panel_device_t *out)
 {
-    if ((unsigned)id >= PANEL_DEVICE_COUNT) {
+    if ((unsigned)id >= PANEL_DEVICE_COUNT || !devices) {
         memset(out, 0, sizeof(*out));
         return;
     }
@@ -38,6 +48,7 @@ void panel_mqtt_get_device(panel_device_id_t id, panel_device_t *out)
 /* Parse the unified summary documented in services/panel-gateway/devices.py. */
 static void update_device(panel_device_id_t id, const cJSON *root, bool retained)
 {
+    if (!ensure_storage()) return;
     panel_device_t device = {0};
     const char *status = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "status"));
     if (status && !strcmp(status, "online")) device.status = PANEL_DEVICE_ONLINE;
@@ -48,6 +59,7 @@ static void update_device(panel_device_id_t id, const cJSON *root, bool retained
     const char *level = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "level"));
     if (level && !strcmp(level, "warn")) device.level = PANEL_LEVEL_WARN;
     else if (level && !strcmp(level, "bad")) device.level = PANEL_LEVEL_BAD;
+    else if (level && !strcmp(level, "idle")) device.level = PANEL_LEVEL_IDLE;
     panel_json_string(cJSON_GetObjectItemCaseSensitive(root, "headline"), device.headline,
                 sizeof(device.headline));
 
@@ -66,6 +78,7 @@ static void update_device(panel_device_id_t id, const cJSON *root, bool retained
         gauge->percent = (float)value;
         const char *kind = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(item, "kind"));
         gauge->invert = kind && !strcmp(kind, "level");
+        gauge->neutral = kind && !strcmp(kind, "progress");
         double warn, bad;
         gauge->warn = panel_json_number(item, "warn", 0, 100, &warn) ? (float)warn
                                                               : (gauge->invert ? 30 : 80);
@@ -92,6 +105,7 @@ static void update_device(panel_device_id_t id, const cJSON *root, bool retained
 
 static void update_history(panel_device_id_t id, const cJSON *root)
 {
+    if (!ensure_storage()) return;
     panel_history_t history = {0};
     double step;
     if (!panel_json_number(root, "step", 1, 86400, &step)) return;
@@ -127,7 +141,7 @@ static void update_history(panel_device_id_t id, const cJSON *root)
 
 void panel_mqtt_get_history(panel_device_id_t id, panel_history_t *out)
 {
-    if ((unsigned)id >= PANEL_DEVICE_COUNT) {
+    if ((unsigned)id >= PANEL_DEVICE_COUNT || !histories) {
         memset(out, 0, sizeof(*out));
         return;
     }

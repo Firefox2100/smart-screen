@@ -43,7 +43,7 @@ STARTUP_GRACE_SECONDS = 60  # wait for data before the first publish so a restar
 EVALUATE_SECONDS = 5
 
 DEVICE_NAMES = {"home-server": "Home server", "ai-pc": "AI PC", "nas": "NAS", "ups": "UPS",
-                "asa": "Firewall", "pihole": "Pi-hole", "router": "Router"}
+                "asa": "Firewall", "pihole": "Pi-hole", "router": "Router", "printer": "Printer"}
 
 
 @dataclass(frozen=True)
@@ -82,6 +82,14 @@ def device_rules(state: dict) -> list[Condition]:
     return found
 
 
+def printer_rules(state: dict) -> list[Condition]:
+    """A finished print waits to be collected; it clears when the printer is used or switched off."""
+    printer = state.get(devices.topic("printer"))
+    if isinstance(printer, dict) and printer.get("status") == "online" and printer.get("headline") == "Finished":
+        return [Condition("print-finished", "info", "Print finished, ready to collect")]
+    return []
+
+
 def camera_rules(state: dict) -> list[Condition]:
     camera = state.get(CAMERA_TOPIC)
     percent = camera.get("battery_percent") if isinstance(camera, dict) else None
@@ -104,7 +112,7 @@ def link_rules(state: dict) -> list[Condition]:
     return []
 
 
-RULES = (device_rules, camera_rules, heating_rules, link_rules)
+RULES = (device_rules, printer_rules, camera_rules, heating_rules, link_rules)
 WATCHED = frozenset({devices.topic(device_id) for device_id in DEVICE_NAMES} |
                     {CAMERA_TOPIC, HEATING_TOPIC, AVAILABILITY_TOPIC})  # the only topics the rules read
 

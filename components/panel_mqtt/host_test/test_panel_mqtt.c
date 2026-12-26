@@ -107,6 +107,29 @@ static void test_devices(void)
     CHECK(history.series[0].points[PANEL_HISTORY_POINTS - 1] == 30);
 }
 
+static void test_printer(void)
+{
+    /* Switched off on purpose: online with level idle, so it is never mistaken for a fault. */
+    CHECK(deliver("panel/v1/state/devices/printer",
+                  "{\"status\":\"online\",\"level\":\"idle\",\"headline\":\"Switched off\","
+                  "\"observed_at\":\"2026-12-26T10:00:00+00:00\",\"gauges\":[],\"facts\":[]}", true));
+    panel_device_t printer;
+    panel_mqtt_get_device(PANEL_DEVICE_PRINTER, &printer);
+    CHECK(printer.status == PANEL_DEVICE_ONLINE && printer.level == PANEL_LEVEL_IDLE);
+    CHECK(!strcmp(printer.headline, "Switched off") && printer.gauge_count == 0);
+
+    /* A print job: progress gauges are neutral and carry no thresholds of their own. */
+    CHECK(deliver("panel/v1/state/devices/printer",
+                  "{\"status\":\"online\",\"headline\":\"Printing 97%\",\"observed_at\":\"2026-12-26T10:00:00+00:00\","
+                  "\"gauges\":[{\"label\":\"PRINT\",\"value\":97.0,\"kind\":\"progress\"},"
+                  "{\"label\":\"NOZZLE\",\"value\":null,\"kind\":\"progress\"}],"
+                  "\"facts\":[[\"File\",\"benchy.gcode\"]]}", true));
+    panel_mqtt_get_device(PANEL_DEVICE_PRINTER, &printer);
+    CHECK(printer.level == PANEL_LEVEL_OK && printer.gauge_count == 2);
+    CHECK(printer.gauges[0].neutral && !printer.gauges[0].invert && printer.gauges[0].percent == 97.0f);
+    CHECK(printer.gauges[1].neutral && !printer.gauges[1].available);
+}
+
 static void test_home(void)
 {
     CHECK(deliver("panel/v1/state/climate/room",
@@ -136,11 +159,30 @@ static void test_camera(void)
                   "\"ip\":\"999.0.0.1\"}", true));
     go_online();
     CHECK(panel_mqtt_state().camera.battery_percent == 84 && !panel_mqtt_state().camera.ip[0]);
-    CHECK(panel_mqtt_request_camera_snapshot(5));
+    CHECK(panel_mqtt_state().captures[PANEL_CAM_FRONT_DOOR].availability == PANEL_CAM_ONLINE);
+    CHECK(panel_mqtt_request_camera_snapshot(PANEL_CAM_FRONT_DOOR, 5));
     CHECK(!strcmp(sent_payload, "{\"id\":\"00000005\",\"camera\":\"front-door\"}"));
-    CHECK(!panel_mqtt_request_camera_snapshot(6)); /* one at a time */
+    CHECK(!panel_mqtt_request_camera_snapshot(PANEL_CAM_FRONT_DOOR, 6)); /* one at a time */
     CHECK(deliver("panel/v1/response/camera", "{\"id\":\"00000005\",\"status\":\"busy\"}", false));
-    CHECK(panel_mqtt_state().camera.status == PANEL_CAMERA_FAILED);
+    CHECK(panel_mqtt_state().captures[PANEL_CAM_FRONT_DOOR].status == PANEL_CAMERA_FAILED);
+    CHECK(!strcmp(panel_mqtt_state().captures[PANEL_CAM_FRONT_DOOR].error, "busy"));
+
+    /* Other cameras only report whether they are online; a request needs that first. */
+    CHECK(!panel_mqtt_request_camera_snapshot(PANEL_CAM_PRINTER, 7));
+    CHECK(deliver("panel/v1/state/camera/printer", "{\"online\":true,\"observed_at\":\"2026-12-26T10:00:00+00:00\"}", true));
+    CHECK(panel_mqtt_state().captures[PANEL_CAM_PRINTER].availability == PANEL_CAM_ONLINE);
+    CHECK(panel_mqtt_request_camera_snapshot(PANEL_CAM_PRINTER, 7));
+    CHECK(!strcmp(sent_payload, "{\"id\":\"00000007\",\"camera\":\"printer\"}"));
+    CHECK(!panel_mqtt_request_camera_snapshot(PANEL_CAM_FRONT_DOOR, 8)); /* the printer's is running */
+    /* A response is matched to its camera by request id, so the front door's record is untouched. */
+    CHECK(deliver("panel/v1/response/camera", "{\"id\":\"00000007\",\"status\":\"capturing\"}", false));
+    CHECK(panel_mqtt_state().captures[PANEL_CAM_PRINTER].status == PANEL_CAMERA_CAPTURING);
+    CHECK(panel_mqtt_state().captures[PANEL_CAM_FRONT_DOOR].status == PANEL_CAMERA_FAILED);
+    CHECK(deliver("panel/v1/response/camera", "{\"id\":\"00000007\",\"status\":\"camera_unavailable\",\"error\":\"camera_unavailable\"}", false));
+    CHECK(!panel_mqtt_capture_busy(&(panel_mqtt_state_t){0}));
+    CHECK(deliver("panel/v1/state/camera/printer", "{\"online\":false}", true));
+    CHECK(!panel_mqtt_request_camera_snapshot(PANEL_CAM_PRINTER, 9));
+    CHECK(deliver("panel/v1/state/camera/unknown-cam", "{\"online\":true}", true)); /* routed, then ignored */
 }
 
 static void test_energy(void)
@@ -208,6 +250,7 @@ int main(void)
     test_routing();
     test_gateway_heartbeat();
     test_devices();
+    test_printer();
     test_home();
     test_camera();
     test_energy();

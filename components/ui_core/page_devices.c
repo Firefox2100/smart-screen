@@ -88,13 +88,15 @@ static const char *const device_names[PANEL_DEVICE_COUNT] = {
     [PANEL_DEVICE_ASA] = "Cisco ASA",
     [PANEL_DEVICE_PIHOLE] = "Pi-hole / RPi",
     [PANEL_DEVICE_ROUTER] = "ASUS Router",
+    [PANEL_DEVICE_PRINTER] = "3D Printer",
 };
-static const panel_device_id_t compute_devices[] = {PANEL_DEVICE_HOME_SERVER, PANEL_DEVICE_AI_PC};
+static const panel_device_id_t compute_devices[] = {PANEL_DEVICE_HOME_SERVER, PANEL_DEVICE_AI_PC,
+                                                    PANEL_DEVICE_PRINTER};
 static const panel_device_id_t network_devices[] = {PANEL_DEVICE_PIHOLE, PANEL_DEVICE_ROUTER,
                                                     PANEL_DEVICE_ASA};
 static const panel_device_id_t storage_devices[] = {PANEL_DEVICE_NAS, PANEL_DEVICE_UPS};
 static const group_t groups[GROUP_COUNT] = {
-    {"Compute", compute_devices, sizeof(compute_devices) / sizeof(compute_devices[0])},
+    {"Compute & Print", compute_devices, sizeof(compute_devices) / sizeof(compute_devices[0])},
     {"Network", network_devices, sizeof(network_devices) / sizeof(network_devices[0])},
     {"Storage & Power", storage_devices, sizeof(storage_devices) / sizeof(storage_devices[0])},
 };
@@ -106,6 +108,7 @@ static lv_obj_t *detail_status;
 static metric_panel_t detail_panels[PANEL_GAUGE_MAX];
 static fact_cell_t detail_facts[PANEL_FACT_MAX];
 static lv_obj_t *detail_caption;
+static lv_obj_t *detail_camera_button; /* only for devices that have a camera */
 
 /* ---- widget helpers: every setter skips unchanged values so a quiet second repaints nothing */
 
@@ -180,7 +183,7 @@ static severity_t worse(severity_t a, severity_t b)
 
 static severity_t gauge_severity(const panel_gauge_t *gauge)
 {
-    if (!gauge->available) return SEV_OK;
+    if (!gauge->available || gauge->neutral) return SEV_OK;
     if (gauge->invert) {
         return gauge->percent <= gauge->bad ? SEV_BAD : gauge->percent <= gauge->warn ? SEV_WARN : SEV_OK;
     }
@@ -198,6 +201,7 @@ static severity_t device_severity(const panel_device_t *device, bool broker_conn
     if (device->status == PANEL_DEVICE_UNKNOWN) return SEV_UNKNOWN;
     if (device->status == PANEL_DEVICE_OFFLINE) return SEV_BAD;
     if (!device_fresh(device, broker_connected)) return SEV_WARN;
+    if (device->level == PANEL_LEVEL_IDLE) return SEV_UNKNOWN; /* switched off on purpose: grey */
     severity_t result = from_level(device->level);
     for (unsigned i = 0; i < device->gauge_count; ++i) {
         result = worse(result, gauge_severity(&device->gauges[i]));
@@ -352,6 +356,7 @@ static void render_detail(panel_device_id_t id, const panel_device_t *device,
     ui_label_set(detail_status, status);
     ui_text_color_set(detail_status, severity_color(severity));
     ui_hidden_set(detail_caption, device->gauge_count == 0);
+    ui_hidden_set(detail_camera_button, id != PANEL_DEVICE_PRINTER);
 
     const int count = device->gauge_count;
     const int block = count * DETAIL_PANEL_PITCH - (DETAIL_PANEL_PITCH - DETAIL_RING);
@@ -409,6 +414,12 @@ static void refresh_devices(lv_timer_t *timer)
             render_detail((panel_device_id_t)i, &device, &history, connected);
         }
     }
+}
+
+static void open_device_camera(lv_event_t *event)
+{
+    (void)event;
+    if (selected_device == PANEL_DEVICE_PRINTER) page_cameras_open(PANEL_CAM_PRINTER);
 }
 
 static void open_device_detail(lv_event_t *event)
@@ -560,6 +571,16 @@ static void build_detail_page(void)
     lv_obj_set_width(detail_caption, 200);
     lv_obj_set_style_text_align(detail_caption, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_set_pos(detail_caption, metrics_right - 200, 68);
+
+    /* A still from the device's own camera, on the camera page (one tap). */
+    detail_camera_button = ui_button_create(card, "", 96, 46);
+    lv_obj_delete(lv_obj_get_child(detail_camera_button, 0));
+    lv_obj_t *camera_icon = ui_icon_create(detail_camera_button, UI_ICON_CAMERA, 28, UI_COLOR_TEXT,
+                                           UI_COLOR_SURFACE_ALT);
+    lv_obj_center(camera_icon);
+    lv_obj_set_pos(detail_camera_button, width - 24 - 96, 16);
+    lv_obj_add_event_cb(detail_camera_button, open_device_camera, LV_EVENT_CLICKED, NULL);
+    ui_hidden_set(detail_camera_button, true);
 
     const int chart_x = left + DETAIL_RING + 16;
     for (unsigned i = 0; i < PANEL_GAUGE_MAX; ++i) {

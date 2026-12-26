@@ -9,7 +9,8 @@ panel UI from starting.
 ├── config/                  # reserved for future file-based onboarding/import
 ├── cameras/
 │   └── snapshots/
-│       └── <camera-id>/     # timestamped JPEG snapshots
+│       ├── <camera-id>/     # timestamped JPEG snapshots (640x360)
+│       └── <camera-id>-thumb/  # matching 320x180 grid thumbnails
 ├── albums/                  # reserved for user-selected images
 └── cache/
     └── monitoring/          # reserved for bounded offline telemetry cache

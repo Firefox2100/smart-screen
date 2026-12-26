@@ -22,6 +22,7 @@ a private dotenv file outside the repository:
 | `HA_ENERGY_ELECTRICITY_ENTITY`, `HA_ENERGY_GAS_ENTITY` | Optional cumulative kWh meter sensors (E.ON Next integration); daily use comes from their long-term statistics |
 | `HA_ENERGY_{ELECTRICITY,GAS}_RATE_ENTITY`, `..._STANDING_ENTITY`, `HA_ENERGY_TARIFF_ENTITY` | Optional unit-rate (GBP/kWh), standing-charge (GBP/day) and tariff-name sensors |
 | `HA_TODO_ENTITIES` | Optional comma-separated `todo.*` entities (up to three lists) |
+| `FLASHFORGE_HOST`, `FLASHFORGE_SERIAL`, `FLASHFORGE_CHECK_CODE` | Optional, all three together: a FlashForge Adventurer 5M / 5M Pro's address, serial number and 8-character check code (the Device ID beside its LAN-only switch). See *Printer* below |
 | `HA_ROUTER_CPU_ENTITY` | Optional ASUSWRT CPU usage sensor |
 | `HA_ROUTER_MEMORY_ENTITY` | Optional ASUSWRT memory usage sensor |
 | `HA_ROUTER_DOWNLOAD_SPEED_ENTITY` | Optional ASUSWRT download speed sensor |
@@ -165,6 +166,21 @@ gateway is offline, MQTT is disconnected, or their timestamps are older than
 60 seconds.
 
 
+Adding a camera (for example an ONVIF one): the gateway keeps a registry of camera sources
+(`cameras.py`). A source is a class with one method, `fetch_jpeg()`, which returns a JPEG (any size up
+to 4 MiB; the gateway normalizes it to 640x360, at most 512 KiB) or raises `OSError`/`ValueError`.
+`HomeAssistantCamera` reads a `camera.*` entity; `printer.PrinterCamera` reads the printer's MJPEG
+stream (the address always comes from `FLASHFORGE_HOST`, only the port from the printer's answer).
+To add one: write the source (an ONVIF one would ask `GetSnapshotUri` once and fetch that URL),
+register it in `gateway.py` under a camera id (`[a-z0-9_-]`, at most 32 characters), publish
+`panel/v1/state/camera/<id>` with `online` while it is reachable, then on the panel add the id to
+`panel_camera_id_t` and `camera_names` (`panel_mqtt`) and a row in the slot table in `page_cameras.c`
+(the Cameras page has two empty slots). Stills are saved per camera under `/sdcard/cameras/snapshots/<id>/`.
+Every capture sends two images: a 320x180 grid thumbnail first (camera id `<id>-thumb`, saved under
+`/sdcard/cameras/snapshots/<id>-thumb/`), then the full 640x360 still. The panel's 512 KB image cache holds
+one full still or about four thumbnails, so the Cameras page shows every camera's thumbnail and the detail
+view shows one full still. A camera id is at most 26 characters to leave room for `-thumb`.
+
 Camera snapshot topics:
 
 - `panel/v1/state/camera/front-door` carries retained JSON for privacy state,
@@ -172,7 +188,10 @@ Camera snapshot topics:
 - `panel/v1/command/camera/privacy` requests a privacy switch change;
   `panel/v1/response/camera/privacy` confirms the reported state or reports a
   failure.
-- `panel/v1/command/camera/snapshot` requests one named still (`front-door`).
+- `panel/v1/command/camera/snapshot` requests one still from a named camera (`front-door`, `printer`).
+- `panel/v1/state/camera/<id>` is retained. The front door's carries the privacy and device state above;
+  every other camera publishes `{"online": bool, "observed_at": ...}`, and the panel only offers a
+  capture while it is `online` (the printer camera is online while the printer is on).
 - `panel/v1/response/camera` reports queued capture errors and progress.
 - `panel/v1/state/camera/snapshot/<camera>/<request-id>/<UTC-time>` carries a
   non-retained binary JPEG. The panel validates size and JPEG markers before
@@ -208,7 +227,19 @@ Energy and to-do topics:
   still hold are raised again and earlier dismissals are forgotten; the first list is published a
   minute after start so that a restart does not blank what the panel shows.
 
-Device topics (hosts, NAS, UPS, firewall, Pi-hole, router):
+Printer (`printer.py`): a FlashForge Adventurer 5M / 5M Pro is read, never controlled, through its local
+HTTP API (`POST :8898/detail` with the serial number and check code). Keep it in LAN-only mode (firmware
+3.1.3 to 5.1.4 refuses the API otherwise). The serial number is not shown on the printer: the printer
+reports it over UDP discovery (send any datagram to its port 48899; the serial is 128 bytes at offset
+`0x92` of the 280-byte reply). It publishes the `printer` device summary below: headline
+(`Ready`, `Heating up`, `Printing 42% - 1h 13m left`, `Paused at 10%`, `Finished`, `Error <code>`), a PRINT
+progress gauge, NOZZLE and BED as percent of their targets while heating, and facts for file, layer,
+time left, temperatures and fan. The printer is usually switched off, so an unreachable printer is
+published as `level: idle` ("Switched off"): grey on the panel and never an alert. It is polled every 5 s
+while active, 15 s while ready and 30 s while off. A finished print raises an info alert until the printer
+is used or switched off; an error is critical.
+
+Device topics (hosts, NAS, UPS, firewall, Pi-hole, router, printer):
 
 - Every monitored device publishes one retained QoS 1 JSON summary to
   `panel/v1/state/devices/<id>`, where `<id>` is `home-server`, `ai-pc`, `nas`,

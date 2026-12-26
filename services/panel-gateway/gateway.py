@@ -1,4 +1,3 @@
-import json
 import ipaddress
 import logging
 import os
@@ -9,12 +8,13 @@ from threading import Event, Thread
 import paho.mqtt.client as mqtt
 
 from alerts import AlertEngine
-from cameras import CameraSnapshots
+from cameras import CameraSnapshots, HomeAssistantCamera
 from energy import run as run_energy
 from devices import LEGACY_TOPICS
 from ha_client import HomeAssistant
 from grafana_metrics import run as run_grafana_metrics
 from home_assistant import AVAILABILITY_TOPIC, HomeAssistantStream
+from printer import PrinterCamera, run as run_printer
 from lights import LightCommands
 from todo import TodoLists
 
@@ -92,6 +92,12 @@ def main():
         }, "sensor")
         todo_entities = [entity(item.strip(), "todo")
                          for item in os.environ.get("HA_TODO_ENTITIES", "").split(",") if item.strip()]
+        printer = tuple(os.environ.get(name, "") for name in
+                        ("FLASHFORGE_HOST", "FLASHFORGE_SERIAL", "FLASHFORGE_CHECK_CODE"))
+        if any(printer) and not (all(printer) and re.fullmatch(r"[A-Za-z0-9.-]{1,253}", printer[0])
+                                 and re.fullmatch(r"[A-Za-z0-9]{6,20}", printer[1])
+                                 and re.fullmatch(r"[A-Za-z0-9]{6,16}", printer[2])):
+            raise ValueError("FLASHFORGE_HOST, FLASHFORGE_SERIAL and FLASHFORGE_CHECK_CODE go together")
         ca_file = os.environ.get("MQTT_CA_FILE", "")  # set to use TLS with a private authority
         if ca_file and not os.path.isfile(ca_file):
             raise ValueError("MQTT_CA_FILE does not exist")
@@ -118,7 +124,12 @@ def main():
         "rssi": camera_rssi,
         "ip": camera_ip,
     }
-    cameras = CameraSnapshots(ha, camera, client, stopped)
+    camera_sources = {}
+    if camera:
+        camera_sources["front-door"] = HomeAssistantCamera(ha, camera)
+    if all(printer):
+        camera_sources["printer"] = PrinterCamera(*printer)
+    cameras = CameraSnapshots(camera_sources, client, stopped)
     todo = TodoLists(ha, todo_entities)
     alerts = AlertEngine()
     watched = alerts.watching(publish)  # state published through this is also seen by the alert rules
@@ -154,6 +165,9 @@ def main():
     if energy_entities:
         workers.append(Thread(target=run_energy, args=(ha, energy_entities, client, watched, stopped),
                               name="energy", daemon=True))
+    if all(printer):
+        workers.append(Thread(target=run_printer, args=(client, watched, stopped, *printer),
+                              name="printer", daemon=True))
     if todo_entities:
         workers.append(Thread(target=todo.run, args=(client, watched, stopped), name="todo", daemon=True))
     for worker in workers:

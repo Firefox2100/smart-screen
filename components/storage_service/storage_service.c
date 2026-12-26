@@ -31,7 +31,33 @@ static const char *const directories[] = {
 static bool ready;
 static SemaphoreHandle_t filesystem_lock;
 static portMUX_TYPE latest_lock = portMUX_INITIALIZER_UNLOCKED;
-static char front_door_latest[17];
+/* Newest saved capture of each camera (or of its "-thumb" companion), so the UI never has to
+ * scan the card. Filled at mount and whenever a snapshot is finished. */
+#define LATEST_SLOTS 8
+static struct {
+    char camera[33];
+    char capture[17];
+} latest_cache[LATEST_SLOTS];
+
+static void remember_latest(const char *camera, const char *capture)
+{
+    portENTER_CRITICAL(&latest_lock);
+    int free_slot = -1;
+    bool stored = false;
+    for (int i = 0; i < LATEST_SLOTS && !stored; ++i) {
+        if (!strcmp(latest_cache[i].camera, camera)) {
+            strlcpy(latest_cache[i].capture, capture, sizeof(latest_cache[i].capture));
+            stored = true;
+        } else if (free_slot < 0 && latest_cache[i].camera[0] == '\0') {
+            free_slot = i;
+        }
+    }
+    if (!stored && free_slot >= 0) {
+        strlcpy(latest_cache[free_slot].camera, camera, sizeof(latest_cache[free_slot].camera));
+        strlcpy(latest_cache[free_slot].capture, capture, sizeof(latest_cache[free_slot].capture));
+    }
+    portEXIT_CRITICAL(&latest_lock);
+}
 
 struct storage_snapshot_writer {
     FILE *file;
@@ -141,26 +167,42 @@ static void prune_camera_directory(const char *path)
     }
 }
 
-static void load_front_door_latest(void)
+static void load_latest_captures(void)
 {
-    DIR *directory = opendir(STORAGE_CAMERA_SNAPSHOT_PATH "/front-door");
-    if (directory == NULL) {
+    DIR *root = opendir(STORAGE_CAMERA_SNAPSHOT_PATH);
+    if (root == NULL) {
         return;
     }
-    char newest[17] = "";
-    struct dirent *entry;
-    while ((entry = readdir(directory)) != NULL) {
-        size_t length = strlen(entry->d_name);
-        if (length == 20 && !strcmp(entry->d_name + 16, ".jpg") &&
-            (newest[0] == '\0' || strncmp(entry->d_name, newest, 16) > 0)) {
-            memcpy(newest, entry->d_name, 16);
-            newest[16] = '\0';
+    struct dirent *camera;
+    while ((camera = readdir(root)) != NULL) {
+        if (!valid_camera_id(camera->d_name)) {
+            continue;
+        }
+        char path[PATH_CAPACITY];
+        if (snprintf(path, sizeof(path), STORAGE_CAMERA_SNAPSHOT_PATH "/%s", camera->d_name) >=
+            (int)sizeof(path)) {
+            continue;
+        }
+        DIR *directory = opendir(path);
+        if (directory == NULL) {
+            continue;
+        }
+        char newest[17] = "";
+        struct dirent *entry;
+        while ((entry = readdir(directory)) != NULL) {
+            size_t length = strlen(entry->d_name);
+            if (length == 20 && !strcmp(entry->d_name + 16, ".jpg") &&
+                (newest[0] == '\0' || strncmp(entry->d_name, newest, 16) > 0)) {
+                memcpy(newest, entry->d_name, 16);
+                newest[16] = '\0';
+            }
+        }
+        closedir(directory);
+        if (newest[0]) {
+            remember_latest(camera->d_name, newest);
         }
     }
-    closedir(directory);
-    portENTER_CRITICAL(&latest_lock);
-    strlcpy(front_door_latest, newest, sizeof(front_door_latest));
-    portEXIT_CRITICAL(&latest_lock);
+    closedir(root);
 }
 
 esp_err_t storage_service_init(void)
@@ -187,7 +229,7 @@ esp_err_t storage_service_init(void)
             return err;
         }
     }
-    load_front_door_latest();
+    load_latest_captures();
     ready = true;
     ESP_LOGI(TAG, "SD card mounted at %s; camera snapshots: %s",
              STORAGE_MOUNT_PATH, STORAGE_CAMERA_SNAPSHOT_PATH);
@@ -201,11 +243,16 @@ bool storage_service_is_ready(void)
 
 bool storage_snapshot_latest(const char *camera_id, char capture_id[17])
 {
-    if (!ready || camera_id == NULL || capture_id == NULL || strcmp(camera_id, "front-door")) {
+    if (!ready || camera_id == NULL || capture_id == NULL || !valid_camera_id(camera_id)) {
         return false;
     }
+    capture_id[0] = '\0';
     portENTER_CRITICAL(&latest_lock);
-    strlcpy(capture_id, front_door_latest, 17);
+    for (int i = 0; i < LATEST_SLOTS; ++i) {
+        if (!strcmp(latest_cache[i].camera, camera_id)) {
+            strlcpy(capture_id, latest_cache[i].capture, 17);
+        }
+    }
     portEXIT_CRITICAL(&latest_lock);
     return capture_id[0] != '\0';
 }
@@ -305,16 +352,13 @@ esp_err_t storage_snapshot_finish(storage_snapshot_writer_t *writer)
     }
     if (err == ESP_OK) {
         prune_camera_directory(writer->camera_path);
-        if (!strcmp(writer->camera_path, STORAGE_CAMERA_SNAPSHOT_PATH "/front-door")) {
+        const char *camera = strrchr(writer->camera_path, '/');
+        const size_t name_length = strlen(writer->final_path);
+        if (camera != NULL && name_length >= 20) {
             char capture_id[17];
-            size_t name_length = strlen(writer->final_path);
-            if (name_length >= 20) {
-                memcpy(capture_id, writer->final_path + name_length - 20, 16);
-                capture_id[16] = '\0';
-                portENTER_CRITICAL(&latest_lock);
-                strlcpy(front_door_latest, capture_id, sizeof(front_door_latest));
-                portEXIT_CRITICAL(&latest_lock);
-            }
+            memcpy(capture_id, writer->final_path + name_length - 20, 16);
+            capture_id[16] = '\0';
+            remember_latest(camera + 1, capture_id);
         }
     } else {
         unlink(writer->temporary_path);

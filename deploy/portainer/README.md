@@ -34,6 +34,8 @@ through the host firewall and any Tailscale address) and the broker's published 
 - Optional, each switching a feature on when set: the `HA_*_ENTITY` variables for lights,
   heating, camera, energy, to-do lists and the router, `HA_CAMERA_FRONT_DOOR_IP`,
   `HA_TODO_ENTITIES` and `GRAFANA_POLL_SECONDS`.
+- Optional, all three together: `FLASHFORGE_HOST`, `FLASHFORGE_SERIAL`, `FLASHFORGE_CHECK_CODE` for the
+  printer tile. The gateway's host network reaches the printer on the LAN.
 - `GATEWAY_VERSION`: image tag, `latest` by default; set `0.1.1` to pin it.
 
 Run only one gateway per broker (it uses a fixed MQTT client ID), so stop any gateway

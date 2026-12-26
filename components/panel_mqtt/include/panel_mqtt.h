@@ -39,10 +39,12 @@ typedef enum {
     PANEL_DEVICE_ASA,
     PANEL_DEVICE_PIHOLE,
     PANEL_DEVICE_ROUTER,
+    PANEL_DEVICE_PRINTER,
     PANEL_DEVICE_COUNT,
 } panel_device_id_t;
 
-typedef enum { PANEL_LEVEL_OK, PANEL_LEVEL_WARN, PANEL_LEVEL_BAD } panel_level_t;
+/* IDLE: deliberately not in use (a printer that is switched off); shown grey, never a fault. */
+typedef enum { PANEL_LEVEL_OK, PANEL_LEVEL_WARN, PANEL_LEVEL_BAD, PANEL_LEVEL_IDLE } panel_level_t;
 
 #define PANEL_GAUGE_MAX 3
 #define PANEL_FACT_MAX 8
@@ -51,6 +53,7 @@ typedef struct {
     char label[8];
     bool available;
     bool invert;  /* low is bad (a battery), instead of high */
+    bool neutral; /* a progress value (a print job): never turns amber or red */
     float percent;
     float warn;   /* percent at which the gauge turns amber / red */
     float bad;
@@ -160,11 +163,31 @@ typedef enum {
     PANEL_CAMERA_FAILED,
 } panel_camera_status_t;
 
+/* Cameras the gateway can take stills from. A new camera is one entry here, one name in
+ * mqtt_camera.c and one gateway CameraSource (see the gateway README, "Adding a camera"). */
+typedef enum {
+    PANEL_CAM_FRONT_DOOR,
+    PANEL_CAM_PRINTER,
+    PANEL_CAM_COUNT,
+} panel_camera_id_t;
+
+typedef enum {
+    PANEL_CAM_AVAILABILITY_UNKNOWN,
+    PANEL_CAM_ONLINE,
+    PANEL_CAM_OFFLINE,
+} panel_camera_availability_t;
+
+/* One camera's latest capture. Only one capture runs at a time across all cameras. */
 typedef struct {
     panel_camera_status_t status;
+    panel_camera_availability_t availability; /* from panel/v1/state/camera/<id> */
     char request_id[9];
     char capture_id[17];
     char error[24];
+} panel_capture_t;
+
+/* Richer state only the Tapo front-door camera reports. */
+typedef struct {
     bool privacy_available;
     bool privacy_enabled;
     bool battery_available;
@@ -215,7 +238,8 @@ typedef struct {
     panel_reading_t humidity;
     panel_light_t lights[PANEL_LIGHT_COUNT];
     panel_heating_t heating;
-    panel_camera_t camera;
+    panel_camera_t camera;               /* front door: privacy, battery, signal, address */
+    panel_capture_t captures[PANEL_CAM_COUNT];
 } panel_mqtt_state_t;
 
 esp_err_t panel_mqtt_init(void);
@@ -246,5 +270,10 @@ int32_t panel_mqtt_device_age_seconds(const panel_device_t *device);
 bool panel_mqtt_send_light(unsigned index, uint32_t id, bool on, int brightness,
                           int hue, int saturation);
 bool panel_mqtt_send_heating(uint32_t id, int target);
-bool panel_mqtt_request_camera_snapshot(uint32_t id);
+/** The camera's id on the wire ("front-door", "printer"), or NULL when out of range. */
+const char *panel_mqtt_camera_name(panel_camera_id_t camera);
+/** True while any camera's capture is queued, running or arriving. */
+bool panel_mqtt_capture_busy(const panel_mqtt_state_t *state);
+/** Ask the gateway for one still. False when it cannot be tried (offline, busy, privacy, no SD). */
+bool panel_mqtt_request_camera_snapshot(panel_camera_id_t camera, uint32_t id);
 bool panel_mqtt_set_camera_privacy(uint32_t id, bool enabled);

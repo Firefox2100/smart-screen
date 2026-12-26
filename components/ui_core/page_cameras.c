@@ -21,19 +21,42 @@
 /* LVGL 9 currently exposes this cache invalidation symbol from its implementation. */
 extern void lv_image_cache_drop(const void *src);
 
+/* One entry per grid slot. A new camera is a row here plus a panel_camera_id_t and a gateway
+ * source; a slot with configured == false stays an empty placeholder. */
 typedef struct {
     const char *name;
     const char *model;
+    const char *offline_text; /* why a capture is unavailable when the camera is not online */
     bool configured;
+    panel_camera_id_t camera;
 } camera_slot_t;
 
 static const camera_slot_t camera_slots[CAMERA_COUNT] = {
-    {.name = "Front Door", .model = "Tapo C425", .configured = true},
-    {.name = "Camera 2", .model = "", .configured = false},
+    {.name = "Front Door", .model = "Tapo C425", .configured = true, .camera = PANEL_CAM_FRONT_DOOR,
+     .offline_text = "Home Assistant has not reported this camera."},
+    {.name = "3D Printer", .model = "FlashForge Adventurer 5M Pro", .configured = true,
+     .camera = PANEL_CAM_PRINTER,
+     .offline_text = "The printer is switched off or its camera cannot be reached."},
     {.name = "Camera 3", .model = "", .configured = false},
     {.name = "Camera 4", .model = "", .configured = false},
 };
 
+/* Per slot: the newest saved capture, the full still for the detail view and the small
+ * "-thumb" companion for the grid tile. The 512 KB image cache holds one full still (460 KB
+ * decoded) or about four thumbnails (115 KB each), so the grid shows every camera's picture and
+ * the detail view shows one full still; each page decodes when it is shown and the cache evicts
+ * the other kind. */
+typedef struct {
+    lv_obj_t *image;
+    lv_obj_t *message;
+    lv_obj_t *dot;
+    bool attached;
+    char capture[17];       /* newest saved capture, or "" */
+    char path[96];          /* full still, "" when none */
+    char thumb_path[96];    /* grid thumbnail, "" when this capture has none */
+} tile_view_t;
+
+static tile_view_t tile_views[CAMERA_COUNT];
 static unsigned selected_camera;
 static lv_obj_t *detail_name;
 static lv_obj_t *detail_model;
@@ -44,27 +67,21 @@ static lv_obj_t *detail_placeholder;
 static lv_obj_t *detail_image;
 static lv_obj_t *capture_button;
 static lv_obj_t *privacy_button;
-static lv_obj_t *camera_tile_image;
-static lv_obj_t *camera_tile_message;
 static lv_obj_t *detail_title;
 static lv_obj_t *grid_screen;
 static lv_obj_t *detail_screen;
 static lv_timer_t *image_sync_timer;
-static bool grid_image_attached;
 static bool detail_image_attached;
-static char displayed_capture_id[17];
-static char displayed_image_path[96];
+static bool initial_stills_loaded;
 
 /* Images are decoded lazily: a decode takes a noticeable moment, and it also runs whenever a
- * page snapshot is rendered for a slide. So a page's image is attached only while that page is
+ * page snapshot is rendered for a slide. So a page's images are attached only while that page is
  * the active screen, shortly after it has been painted, and detached when it is left. Slides
- * and snapshots therefore show the placeholder and stay fast. The decoded image lives in
- * LVGL's image cache (CONFIG_LV_CACHE_DEF_SIZE), shared by the grid tile and the detail view,
- * so returning to a page does not decode again. */
-static void attach_image(lv_obj_t *image, bool *attached, bool show)
+ * and snapshots therefore show the placeholder and stay fast. */
+static void attach_image(lv_obj_t *image, bool *attached, bool show, const char *path)
 {
     if (show && !*attached) {
-        lv_image_set_src(image, displayed_image_path);
+        lv_image_set_src(image, path);
         *attached = true;
     } else if (!show && *attached) {
         lv_image_set_src(image, NULL);
@@ -76,12 +93,14 @@ static void attach_image(lv_obj_t *image, bool *attached, bool show)
 static void sync_images(void)
 {
     lv_obj_t *active = lv_screen_active();
-    const bool have = displayed_image_path[0] != '\0';
-    const bool grid_on = have && active == grid_screen;
-    const bool detail_on = have && active == detail_screen;
-    attach_image(camera_tile_image, &grid_image_attached, grid_on);
-    lv_obj_set_hidden(camera_tile_message, grid_on);
-    attach_image(detail_image, &detail_image_attached, detail_on);
+    for (unsigned i = 0; i < CAMERA_COUNT; ++i) {
+        if (!tile_views[i].image) continue;
+        const bool on = active == grid_screen && tile_views[i].thumb_path[0];
+        attach_image(tile_views[i].image, &tile_views[i].attached, on, tile_views[i].thumb_path);
+        lv_obj_set_hidden(tile_views[i].message, on);
+    }
+    const bool detail_on = active == detail_screen && tile_views[selected_camera].path[0];
+    attach_image(detail_image, &detail_image_attached, detail_on, tile_views[selected_camera].path);
     lv_obj_set_hidden(detail_placeholder, detail_on);
     lv_obj_set_hidden(detail_message, detail_on);
     lv_obj_set_hidden(detail_title, detail_on); /* the "Still image" caption is only for the placeholder */
@@ -120,82 +139,97 @@ static lv_obj_t *create_label(lv_obj_t *parent, const lv_font_t *font,
     return label;
 }
 
+static bool capture_in_progress(panel_camera_status_t status)
+{
+    return status == PANEL_CAMERA_QUEUED || status == PANEL_CAMERA_CAPTURING ||
+           status == PANEL_CAMERA_RECEIVING;
+}
+
 static void update_detail(void)
 {
     const camera_slot_t *camera = &camera_slots[selected_camera];
     panel_mqtt_state_t mqtt = panel_mqtt_state();
+    const bool front_door = camera->configured && camera->camera == PANEL_CAM_FRONT_DOOR;
+    const panel_capture_t empty = {0};
+    const panel_capture_t *capture = camera->configured ? &mqtt.captures[camera->camera] : &empty;
+    const bool online = capture->availability == PANEL_CAM_ONLINE;
     lv_label_set_text(detail_name, camera->name);
     lv_label_set_text(detail_model, camera->configured ? camera->model : "No camera assigned");
     char battery[16], signal[20], metrics[112];
-    if (mqtt.camera.battery_available) {
-        snprintf(battery, sizeof(battery), "%d%%", mqtt.camera.battery_percent);
+    if (front_door) {
+        if (mqtt.camera.battery_available) snprintf(battery, sizeof(battery), "%d%%", mqtt.camera.battery_percent);
+        else strlcpy(battery, "unavailable", sizeof(battery));
+        if (mqtt.camera.signal_available) snprintf(signal, sizeof(signal), "%d dBm", mqtt.camera.rssi_dbm);
+        else strlcpy(signal, "unavailable", sizeof(signal));
+        snprintf(metrics, sizeof(metrics), "%s\nBattery %s  |  Signal %s",
+                 mqtt.camera.ip[0] ? mqtt.camera.ip : "IP unavailable", battery, signal);
+    } else if (camera->configured) {
+        snprintf(metrics, sizeof(metrics), "Camera %s",
+                 online ? "online" : capture->availability == PANEL_CAM_OFFLINE ? "offline" : "status unknown");
     } else {
-        strlcpy(battery, "unavailable", sizeof(battery));
+        snprintf(metrics, sizeof(metrics), "No camera assigned");
     }
-    if (mqtt.camera.signal_available) {
-        snprintf(signal, sizeof(signal), "%d dBm", mqtt.camera.rssi_dbm);
-    } else {
-        strlcpy(signal, "unavailable", sizeof(signal));
-    }
-    snprintf(metrics, sizeof(metrics), "%s\nBattery %s  |  Signal %s",
-             !camera->configured ? "No camera assigned" :
-                 (mqtt.camera.ip[0] ? mqtt.camera.ip : "IP unavailable"),
-             camera->configured ? battery : "--", camera->configured ? signal : "--");
     lv_label_set_text(detail_metrics, metrics);
-    const bool busy = mqtt.camera.status == PANEL_CAMERA_QUEUED ||
-                      mqtt.camera.status == PANEL_CAMERA_CAPTURING ||
-                      mqtt.camera.status == PANEL_CAMERA_RECEIVING;
-    const bool privacy_pending = mqtt.camera.privacy_request_id != 0 &&
+    const bool busy = capture_in_progress(capture->status);
+    const bool any_busy = panel_mqtt_capture_busy(&mqtt);
+    const bool privacy_pending = front_door && mqtt.camera.privacy_request_id != 0 &&
                                  mqtt.camera.privacy_request_id != mqtt.camera.privacy_response_id;
+    const char *shown_capture = tile_views[selected_camera].capture;
     if (!camera->configured) {
         lv_label_set_text(detail_status, "Empty slot");
         lv_label_set_text(detail_message, "This camera slot is empty.");
     } else if (privacy_pending) {
         lv_label_set_text(detail_status, "Updating privacy mode");
         lv_label_set_text(detail_message, "Waiting for Home Assistant to confirm the camera setting.");
-    } else if (!mqtt.camera.privacy_available) {
+    } else if (front_door && !mqtt.camera.privacy_available) {
         lv_label_set_text(detail_status, "Privacy state unavailable");
         lv_label_set_text(detail_message, "Camera controls are unavailable until Home Assistant reports its state.");
-    } else if (mqtt.camera.privacy_request_id != 0 &&
+    } else if (front_door && mqtt.camera.privacy_request_id != 0 &&
                mqtt.camera.privacy_request_id == mqtt.camera.privacy_response_id &&
                !mqtt.camera.privacy_response_confirmed) {
         lv_label_set_text(detail_status, "Privacy change failed");
         lv_label_set_text(detail_message, "Home Assistant did not confirm the requested privacy setting.");
-    } else if (mqtt.camera.privacy_enabled) {
+    } else if (front_door && mqtt.camera.privacy_enabled) {
         lv_label_set_text(detail_status, "Privacy mode is on");
         lv_label_set_text(detail_message, "New captures are disabled while privacy mode is on.");
+    } else if (!front_door && !online && !busy) {
+        lv_label_set_text(detail_status, "Camera unavailable");
+        lv_label_set_text(detail_message, camera->offline_text);
     } else if (!storage_service_is_ready()) {
         lv_label_set_text(detail_status, "SD card unavailable");
         lv_label_set_text(detail_message, "Insert a supported FAT32 card to save camera images.");
-    } else if (busy && mqtt.camera.status == PANEL_CAMERA_QUEUED) {
+    } else if (busy && capture->status == PANEL_CAMERA_QUEUED) {
         lv_label_set_text(detail_status, "Snapshot request queued");
         lv_label_set_text(detail_message, "Waiting for the gateway to contact the camera.");
-    } else if (busy && mqtt.camera.status == PANEL_CAMERA_CAPTURING) {
+    } else if (busy && capture->status == PANEL_CAMERA_CAPTURING) {
         lv_label_set_text(detail_status, "Requesting a still image");
-        lv_label_set_text(detail_message, "The battery camera may take a few seconds to wake.");
+        lv_label_set_text(detail_message, front_door ? "The battery camera may take a few seconds to wake."
+                                                     : "Waiting for the camera.");
     } else if (busy) {
         lv_label_set_text(detail_status, "Saving snapshot to SD card");
         lv_label_set_text(detail_message, "Receiving the compressed still image.");
-    } else if (mqtt.camera.status == PANEL_CAMERA_FAILED) {
+    } else if (capture->status == PANEL_CAMERA_FAILED) {
         lv_label_set_text(detail_status, "Snapshot failed");
-        lv_label_set_text_fmt(detail_message, "Gateway response: %s", mqtt.camera.error);
-    } else if (displayed_capture_id[0]) {
+        lv_label_set_text_fmt(detail_message, "Gateway response: %s", capture->error);
+    } else if (shown_capture[0]) {
         lv_label_set_text(detail_status, "Latest snapshot saved");
-        lv_label_set_text_fmt(detail_message, "Captured %s", displayed_capture_id);
+        lv_label_set_text_fmt(detail_message, "Captured %s", shown_capture);
     } else {
         lv_label_set_text(detail_status, "Ready for a still capture");
         lv_label_set_text(detail_message, "Snapshots are stored on the card under /cameras/snapshots.");
     }
     const bool can_capture = camera->configured && storage_service_is_ready() &&
-                             mqtt.connected && mqtt.gateway_online && !busy &&
-                             mqtt.camera.privacy_available && !mqtt.camera.privacy_enabled && !privacy_pending;
+                             mqtt.connected && mqtt.gateway_online && !any_busy && online &&
+                             (!front_door || (mqtt.camera.privacy_available && !mqtt.camera.privacy_enabled &&
+                                              !privacy_pending));
     if (can_capture) {
         lv_obj_remove_state(capture_button, LV_STATE_DISABLED);
     } else {
         lv_obj_add_state(capture_button, LV_STATE_DISABLED);
     }
-    const bool can_toggle_privacy = camera->configured && mqtt.connected && mqtt.gateway_online &&
+    const bool can_toggle_privacy = front_door && mqtt.connected && mqtt.gateway_online &&
                                     mqtt.camera.privacy_available && !privacy_pending;
+    lv_obj_set_hidden(privacy_button, !front_door);
     if (can_toggle_privacy) {
         lv_obj_remove_state(privacy_button, LV_STATE_DISABLED);
     } else {
@@ -205,36 +239,59 @@ static void update_detail(void)
     lv_label_set_text(privacy_icon, mqtt.camera.privacy_enabled ? LV_SYMBOL_EYE_CLOSE : LV_SYMBOL_EYE_OPEN);
 }
 
-static void show_capture_image(const char *capture_id)
+/* Point a slot at a saved capture. Detach its images first: they may be holding the cache
+ * entries about to be dropped. */
+static void set_slot_capture(unsigned slot, const char *capture_id)
 {
-    if (!capture_id || strlen(capture_id) != 16 || !strcmp(displayed_capture_id, capture_id)) {
-        return;
+    tile_view_t *view = &tile_views[slot];
+    if (!strcmp(view->capture, capture_id)) return;
+    if (view->image) attach_image(view->image, &view->attached, false, NULL);
+    if (slot == selected_camera) attach_image(detail_image, &detail_image_attached, false, NULL);
+    if (view->path[0]) lv_image_cache_drop(view->path);
+    if (view->thumb_path[0]) lv_image_cache_drop(view->thumb_path);
+    strlcpy(view->capture, capture_id, sizeof(view->capture));
+    view->path[0] = view->thumb_path[0] = '\0';
+    if (capture_id[0]) {
+        const char *name = panel_mqtt_camera_name(camera_slots[slot].camera);
+        snprintf(view->path, sizeof(view->path), "S:/cameras/snapshots/%s/%s.jpg", name, capture_id);
+        /* Captures from before thumbnails existed have none: that tile keeps its placeholder. */
+        char thumb_name[40], thumb_id[17] = "";
+        snprintf(thumb_name, sizeof(thumb_name), "%s-thumb", name);
+        if (storage_snapshot_latest(thumb_name, thumb_id) && !strcmp(thumb_id, capture_id)) {
+            snprintf(view->thumb_path, sizeof(view->thumb_path), "S:/cameras/snapshots/%s/%s.jpg",
+                     thumb_name, capture_id);
+        }
     }
-    /* Detach before dropping the cache entry the images may be holding. */
-    const bool was_visible = detail_image_attached || grid_image_attached;
-    attach_image(detail_image, &detail_image_attached, false);
-    attach_image(camera_tile_image, &grid_image_attached, false);
-    if (displayed_image_path[0]) {
-        lv_image_cache_drop(displayed_image_path);
-    }
-    snprintf(displayed_capture_id, sizeof(displayed_capture_id), "%s", capture_id);
-    snprintf(displayed_image_path, sizeof(displayed_image_path),
-             "S:/cameras/snapshots/front-door/%s.jpg", capture_id);
-    if (was_visible) {
-        page_loaded(NULL); /* a page is showing: decode the new image after the next paint */
-    }
+    page_loaded(NULL); /* decode what the visible page needs after its next paint */
 }
 
 static void update_camera_page(lv_timer_t *timer)
 {
     (void)timer;
     panel_mqtt_state_t mqtt = panel_mqtt_state();
-    if (mqtt.camera.status == PANEL_CAMERA_SAVED && mqtt.camera.capture_id[0]) {
-        show_capture_image(mqtt.camera.capture_id);
-    } else if (!displayed_capture_id[0]) {
-        char capture_id[17];
-        if (storage_snapshot_latest("front-door", capture_id)) {
-            show_capture_image(capture_id);
+    if (!initial_stills_loaded) { /* after boot, pick up each camera's newest still from the card */
+        initial_stills_loaded = true;
+        for (unsigned i = 0; i < CAMERA_COUNT; ++i) {
+            char capture_id[17] = "";
+            if (camera_slots[i].configured &&
+                storage_snapshot_latest(panel_mqtt_camera_name(camera_slots[i].camera), capture_id)) {
+                set_slot_capture(i, capture_id);
+            }
+        }
+    }
+    for (unsigned i = 0; i < CAMERA_COUNT; ++i) {
+        if (!camera_slots[i].configured) continue;
+        const panel_capture_t *capture = &mqtt.captures[camera_slots[i].camera];
+        if (capture->status == PANEL_CAMERA_SAVED && capture->capture_id[0]) {
+            set_slot_capture(i, capture->capture_id); /* a new capture: show it (no-op if known) */
+        }
+        if (tile_views[i].dot) {
+            const lv_color_t color = capture->availability == PANEL_CAM_ONLINE ? UI_COLOR_OK
+                                     : capture->availability == PANEL_CAM_OFFLINE ? UI_COLOR_MUTED
+                                                                                  : UI_COLOR_WARN;
+            if (lv_color_to_u32(lv_obj_get_style_bg_color(tile_views[i].dot, 0)) != lv_color_to_u32(color)) {
+                lv_obj_set_style_bg_color(tile_views[i].dot, color, 0);
+            }
         }
     }
     update_detail();
@@ -247,7 +304,9 @@ static void request_snapshot(lv_event_t *event)
     do {
         request_id = esp_random();
     } while (!request_id);
-    panel_mqtt_request_camera_snapshot(request_id);
+    if (camera_slots[selected_camera].configured) {
+        panel_mqtt_request_camera_snapshot(camera_slots[selected_camera].camera, request_id);
+    }
     update_detail();
 }
 
@@ -267,14 +326,31 @@ static void toggle_privacy(lv_event_t *event)
     update_detail();
 }
 
-static void open_detail(lv_event_t *event)
+static void select_camera(unsigned slot)
 {
-    selected_camera = (unsigned)(uintptr_t)lv_event_get_user_data(event);
-    if (selected_camera >= CAMERA_COUNT) {
-        selected_camera = 0;
+    const unsigned next = slot < CAMERA_COUNT ? slot : 0;
+    if (next != selected_camera) {
+        attach_image(detail_image, &detail_image_attached, false, NULL); /* another camera's still */
+        selected_camera = next;
     }
     update_detail();
+}
+
+static void open_detail(lv_event_t *event)
+{
+    select_camera((unsigned)(uintptr_t)lv_event_get_user_data(event));
     ui_nav_open(UI_SCREEN_CAMERA_DETAIL);
+}
+
+void page_cameras_open(panel_camera_id_t camera)
+{
+    for (unsigned i = 0; i < CAMERA_COUNT; ++i) {
+        if (camera_slots[i].configured && camera_slots[i].camera == camera) {
+            select_camera(i);
+            ui_nav_open(UI_SCREEN_CAMERA_DETAIL);
+            return;
+        }
+    }
 }
 
 static void create_camera_tile(lv_obj_t *parent, unsigned index, int x, int y, int width, int height, int pad_left, int pad_right)
@@ -311,13 +387,14 @@ static void create_camera_tile(lv_obj_t *parent, unsigned index, int x, int y, i
     lv_obj_t *message = create_label(preview, &lv_font_montserrat_14, UI_COLOR_MUTED,
                                      camera->configured ? "No still image yet" : "Not configured");
     lv_obj_align(message, LV_ALIGN_CENTER, 0, 34);
-    if (index == 0) {
-        camera_tile_message = message;
-        camera_tile_image = lv_image_create(preview);
-        lv_image_set_scale(camera_tile_image, 160);
-        lv_obj_center(camera_tile_image);
-        lv_obj_set_hidden(camera_tile_image, true);
-        lv_obj_set_clickable(camera_tile_image, false);
+    if (camera->configured) {
+        tile_views[index].message = message;
+        lv_label_set_text(message, "Tap to view");
+        tile_views[index].image = lv_image_create(preview);
+        lv_image_set_scale(tile_views[index].image, 320); /* 320x180 thumbnail shown at 1.25x */
+        lv_obj_center(tile_views[index].image);
+        lv_obj_set_hidden(tile_views[index].image, true);
+        lv_obj_set_clickable(tile_views[index].image, false);
     }
 
     lv_obj_t *name = create_label(tile, &lv_font_montserrat_20,
@@ -335,6 +412,7 @@ static void create_camera_tile(lv_obj_t *parent, unsigned index, int x, int y, i
     lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
     lv_obj_set_clickable(dot, false);
     lv_obj_align(dot, LV_ALIGN_BOTTOM_RIGHT, -20, -22);
+    if (camera->configured) tile_views[index].dot = dot;
 }
 
 static void build_grid(lv_obj_t *content)

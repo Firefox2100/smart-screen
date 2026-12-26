@@ -239,6 +239,24 @@ As of 2026-12-21:
   (`energy.py`, `panel/v1/state/energy`); history starts when the sensors were added. Cost
   uses today's rate for every day, so it is an estimate. The built-in fonts lack the pound sign,
   so cost is shown as "GBP".
+- 3D printer: a FlashForge Adventurer 5M Pro (LAN-only mode, firmware 5.1.8) is the eighth device
+  (`printer.py`, device id `printer`), read-only through its local HTTP API, shown as a tile in the
+  Devices page's first column ("Compute & Print"). The device contract gained `level: idle` (switched
+  off on purpose: grey, never an alert) and gauge `kind: progress` (neutral colour). Verified
+  2026-12-26: authentication, `/detail` against the real printer while ready, the gateway module
+  publishing it, and gateway and panel host tests. Not yet seen: a real print job, the off state on the
+  printer, and the tile by eye. Device tables moved to PSRAM (internal RAM free rose to about 23 KB).
+  The serial number is not on the printer; discovery over UDP reports it (gateway README).
+- Cameras are a registry: the gateway's `cameras.py` holds camera sources (`front-door` through Home
+  Assistant, `printer` over the printer's MJPEG stream; adding an ONVIF camera is one source class,
+  one panel id and one slot row, see the gateway README). The panel's `captures[]` state is per
+  camera, one capture at a time, availability comes from `panel/v1/state/camera/<id>`, and the printer
+  detail page has a camera button that opens that camera's view. Each capture sends a 320x180 thumbnail
+  (`<id>-thumb`) then the full still, because PSRAM (671 KB free) fits one decoded full still or about
+  four thumbnails in the 512 KB cache: tiles use thumbnails, the detail view the full still.
+  Verified 2026-12-26 on the panel: a printer capture rendered in its detail view and Cameras tile.
+  The front door's tile picture and thumbnail need the gateway image from v0.1.2 (the older gateway
+  sends no thumbnail); not yet re-checked after that deploy.
 - Alerts: the gateway's `alerts.py` turns the state it already publishes into at most 8 active
   alerts (`panel/v1/state/alerts`; contract and rules in the gateway README) and handles
   dismissals (`panel/v1/command/alerts`). The panel shows a bell with a count badge in every
