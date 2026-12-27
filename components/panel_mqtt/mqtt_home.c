@@ -63,12 +63,24 @@ static void update_lights(const cJSON *root, bool retained)
         int brightness = panel_json_int(light, "brightness", 1, 100);
         int hue = panel_json_int(light, "hue", 0, 360);
         int saturation = panel_json_int(light, "saturation", 0, 100);
+        const char *mode_text = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(light, "mode"));
+        const panel_light_mode_t mode = !mode_text ? PANEL_LIGHT_MODE_UNKNOWN :
+                                        !strcmp(mode_text, "white") ? PANEL_LIGHT_MODE_WHITE :
+                                        !strcmp(mode_text, "color") ? PANEL_LIGHT_MODE_COLOR :
+                                        PANEL_LIGHT_MODE_UNKNOWN;
+        const int kelvin = panel_json_int(light, "kelvin", 1000, 12000);
+        const int kelvin_min = panel_json_int(light, "kmin", 1000, 12000);
+        const int kelvin_max = panel_json_int(light, "kmax", 1000, 12000);
         portENTER_CRITICAL(&panel_state_lock);
         panel_state.lights[i].freshness = freshness;
         panel_state.lights[i].on = on;
         panel_state.lights[i].brightness = brightness;
         panel_state.lights[i].hue = hue;
         panel_state.lights[i].saturation = saturation;
+        panel_state.lights[i].mode = mode;
+        panel_state.lights[i].kelvin = kelvin;
+        panel_state.lights[i].kelvin_min = kelvin_min;
+        panel_state.lights[i].kelvin_max = kelvin_max;
         portEXIT_CRITICAL(&panel_state_lock);
     }
 }
@@ -156,7 +168,7 @@ bool panel_mqtt_send_heating(uint32_t id, int target)
 }
 
 bool panel_mqtt_send_light(unsigned index, uint32_t id, bool on, int brightness,
-                          int hue, int saturation)
+                          int hue, int saturation, int kelvin)
 {
     if (index >= PANEL_LIGHT_COUNT) {
         return false;
@@ -169,6 +181,9 @@ bool panel_mqtt_send_light(unsigned index, uint32_t id, bool on, int brightness,
         size_t len = strlen(options);
         snprintf(options + len, sizeof(options) - len, ",\"hue\":%d,\"saturation\":%d",
                  hue, saturation);
+    } else if (kelvin >= 1000) {
+        size_t len = strlen(options);
+        snprintf(options + len, sizeof(options) - len, ",\"kelvin\":%d", kelvin);
     }
     panel_mqtt_state_t snapshot = panel_mqtt_state();
     return snapshot.connected && snapshot.gateway_online &&

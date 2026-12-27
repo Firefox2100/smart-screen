@@ -145,11 +145,20 @@ static void test_home(void)
     CHECK(panel_mqtt_state().lights[0].hue == -1);
 
     go_online();
-    CHECK(panel_mqtt_send_light(1, 0xabc, true, 50, 120, 80));
+    CHECK(panel_mqtt_send_light(1, 0xabc, true, 50, 120, 80, -1));
     CHECK(!strcmp(sent_topic, "panel/v1/command/light"));
     CHECK(!strcmp(sent_payload, "{\"id\":\"00000abc\",\"light\":\"living_room\",\"on\":true,"
                                 "\"brightness\":50,\"hue\":120,\"saturation\":80}"));
-    CHECK(!panel_mqtt_send_light(2, 1, true, -1, -1, -1));
+    CHECK(panel_mqtt_send_light(0, 0xabd, true, 80, -1, -1, 2700));
+    CHECK(!strcmp(sent_payload, "{\"id\":\"00000abd\",\"light\":\"bedroom\",\"on\":true,"
+                                "\"brightness\":80,\"kelvin\":2700}"));
+    CHECK(deliver("panel/v1/state/lights",
+                  "{\"bedroom\":{\"available\":true,\"on\":true,\"brightness\":60,\"mode\":\"white\","
+                  "\"kelvin\":2700,\"kmin\":2500,\"kmax\":6500,\"hue\":30,\"saturation\":60,"
+                  "\"observed_at\":\"2026-12-18T10:00:00+00:00\"}}", false));
+    CHECK(panel_mqtt_state().lights[0].mode == PANEL_LIGHT_MODE_WHITE && panel_mqtt_state().lights[0].kelvin == 2700);
+    CHECK(panel_mqtt_state().lights[0].kelvin_min == 2500 && panel_mqtt_state().lights[0].kelvin_max == 6500);
+    CHECK(!panel_mqtt_send_light(2, 1, true, -1, -1, -1, -1));
 }
 
 static void test_camera(void)

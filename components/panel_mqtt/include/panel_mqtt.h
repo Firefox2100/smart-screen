@@ -259,12 +259,22 @@ typedef enum {
     PANEL_LIGHT_FAILED,
 } panel_light_result_t;
 
+typedef enum {
+    PANEL_LIGHT_MODE_UNKNOWN,
+    PANEL_LIGHT_MODE_WHITE, /* a colour temperature (kelvin); hue and saturation are only derived from it */
+    PANEL_LIGHT_MODE_COLOR, /* hue and saturation */
+} panel_light_mode_t;
+
 typedef struct {
     panel_reading_t freshness;
     bool on;
     int brightness;
     int hue;
     int saturation;
+    panel_light_mode_t mode;
+    int kelvin;       /* -1 when unknown */
+    int kelvin_min;   /* the light's range, -1 when unknown */
+    int kelvin_max;
     uint32_t response_id;
     panel_light_result_t result;
 } panel_light_t;
@@ -327,8 +337,9 @@ bool panel_mqtt_send_alert_dismiss(const char *id);
 bool panel_mqtt_device_is_stale(const panel_device_t *device, bool online);
 /** Seconds since the device's sample was taken, or -1 when unknown (clock unsynchronized). */
 int32_t panel_mqtt_device_age_seconds(const panel_device_t *device);
+/** Set any of brightness (1-100), a colour (hue 0-360 with saturation 0-100) or a white (kelvin); pass -1 to leave one alone. */
 bool panel_mqtt_send_light(unsigned index, uint32_t id, bool on, int brightness,
-                          int hue, int saturation);
+                          int hue, int saturation, int kelvin);
 bool panel_mqtt_send_heating(uint32_t id, int target);
 /** The camera's id on the wire ("front-door", "printer"), or NULL when out of range. */
 const char *panel_mqtt_camera_name(panel_camera_id_t camera);

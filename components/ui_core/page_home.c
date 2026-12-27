@@ -7,6 +7,7 @@
 #include "board_waveshare_7b.h"
 #include "esp_random.h"
 #include "panel_mqtt.h"
+#include "ui_light.h"
 #include "ui_nav.h"
 #include "ui_status.h"
 #include "ui_template.h"
@@ -62,13 +63,6 @@ static const char *const light_names[PANEL_LIGHT_COUNT] = {"Bedroom", "Living ro
 static uint32_t light_requests[PANEL_LIGHT_COUNT];
 static uint32_t light_deadlines[PANEL_LIGHT_COUNT];
 static bool light_failed[PANEL_LIGHT_COUNT];
-static lv_obj_t *light_popup;
-static lv_obj_t *light_brightness;
-static lv_obj_t *light_hue;
-static lv_obj_t *light_saturation;
-static lv_obj_t *light_color_enabled;
-static lv_obj_t *light_preview;
-static lv_obj_t *light_apply;
 static unsigned editing_light;
 static lv_obj_t *heating_chip;
 static lv_obj_t *heating_mode;
@@ -93,7 +87,7 @@ static bool light_ready(panel_mqtt_state_t state, unsigned i)
                                        state.connected && state.gateway_online);
 }
 
-static bool send_light(unsigned i, bool on, int brightness, int hue, int saturation)
+static bool send_light(unsigned i, bool on, int brightness, int hue, int saturation, int kelvin)
 {
     if (light_requests[i] || !light_ready(panel_mqtt_state(), i)) {
         return false;
@@ -102,7 +96,7 @@ static bool send_light(unsigned i, bool on, int brightness, int hue, int saturat
     if (!id) {
         id = 1;
     }
-    if (!panel_mqtt_send_light(i, id, on, brightness, hue, saturation)) {
+    if (!panel_mqtt_send_light(i, id, on, brightness, hue, saturation, kelvin)) {
         light_failed[i] = true;
         return false;
     }
@@ -116,105 +110,25 @@ static void toggle_light(lv_event_t *event)
 {
     unsigned i = (uintptr_t)lv_event_get_user_data(event);
     panel_mqtt_state_t snapshot = panel_mqtt_state();
-    send_light(i, !snapshot.lights[i].on, -1, -1, -1);
+    send_light(i, !snapshot.lights[i].on, -1, -1, -1, -1);
 }
 
-static void close_light_popup(lv_event_t *event)
+/* The dialog turns the light on with the chosen brightness and either a colour or a white. */
+static bool apply_light(unsigned i, int brightness, int hue, int saturation, int kelvin)
 {
-    lv_obj_delete(light_popup);
-    light_popup = NULL;
-}
-
-static void apply_light(lv_event_t *event)
-{
-    bool color = lv_obj_has_state(light_color_enabled, LV_STATE_CHECKED);
-    if (send_light(editing_light, true, lv_slider_get_value(light_brightness),
-                   color ? lv_slider_get_value(light_hue) : -1,
-                   color ? lv_slider_get_value(light_saturation) : -1)) {
-        close_light_popup(NULL);
-    }
-}
-
-static void preview_light(lv_event_t *event)
-{
-    if (event && lv_event_get_target_obj(event) != light_brightness) {
-        lv_obj_add_state(light_color_enabled, LV_STATE_CHECKED);
-    }
-    int hue = lv_slider_get_value(light_hue);
-    int saturation = lv_slider_get_value(light_saturation);
-    int brightness = lv_slider_get_value(light_brightness);
-    lv_label_set_text_fmt(light_preview, "%d%% brightness    %d° hue    %d%% saturation",
-                          brightness, hue, saturation);
-    lv_obj_set_style_bg_color(light_hue, lv_color_hsv_to_rgb(hue, saturation, 100),
-                              LV_PART_INDICATOR);
-}
-
-static lv_obj_t *light_slider(lv_obj_t *parent, const char *name, int y,
-                              int min, int max, int value)
-{
-    lv_obj_t *label = lv_label_create(parent);
-    lv_label_set_text(label, name);
-    lv_obj_set_pos(label, 24, y - 7);
-    lv_obj_t *slider = lv_slider_create(parent);
-    lv_obj_set_size(slider, 410, 18);
-    lv_obj_set_pos(slider, 170, y);
-    lv_slider_set_range(slider, min, max);
-    lv_slider_set_value(slider, value, LV_ANIM_OFF);
-    lv_obj_set_style_pad_all(slider, 10, LV_PART_KNOB);
-    lv_obj_add_event_cb(slider, preview_light, LV_EVENT_VALUE_CHANGED, NULL);
-    return slider;
+    return send_light(i, true, brightness, hue, saturation, kelvin);
 }
 
 static void open_light_popup(lv_event_t *event)
 {
     unsigned i = (uintptr_t)lv_event_get_user_data(event);
     panel_mqtt_state_t snapshot = panel_mqtt_state();
-    if (light_popup || light_requests[i] || !light_ready(snapshot, i)) {
+    if (ui_light_dialog_is_open() || light_requests[i] || !light_ready(snapshot, i)) {
         return;
     }
     editing_light = i;
-    panel_light_t light = snapshot.lights[i];
-    light_popup = lv_obj_create(home_screen);
-    lv_obj_set_size(light_popup, BOARD_LCD_WIDTH, BOARD_LCD_HEIGHT);
-    lv_obj_set_style_bg_color(light_popup, lv_color_black(), 0);
-    lv_obj_set_style_bg_opa(light_popup, LV_OPA_70, 0);
-    lv_obj_set_style_border_width(light_popup, 0, 0);
-    lv_obj_set_scrollable(light_popup, false);
-    lv_obj_t *dialog = lv_obj_create(light_popup);
-    lv_obj_set_size(dialog, 640, 392);
-    lv_obj_center(dialog);
-    lv_obj_set_style_pad_all(dialog, 0, 0);
-    lv_obj_set_style_bg_color(dialog, UI_COLOR_SURFACE, 0);
-    lv_obj_set_style_border_width(dialog, 0, 0);
-    lv_obj_set_style_radius(dialog, 16, 0);
-    lv_obj_set_scrollable(dialog, false);
-    lv_obj_t *title = lv_label_create(dialog);
-    lv_label_set_text_fmt(title, "%s light", light_names[i]);
-    lv_obj_set_style_text_font(title, &lv_font_montserrat_24, 0);
-    lv_obj_set_style_text_color(title, UI_COLOR_TEXT, 0);
-    lv_obj_set_pos(title, 24, 20);
-    light_brightness = light_slider(dialog, "Brightness", 93, 1, 100,
-                                   light.brightness > 0 ? light.brightness : 100);
-    light_hue = light_slider(dialog, "Hue", 155, 0, 359, light.hue >= 0 ? light.hue % 360 : 0);
-    light_saturation = light_slider(dialog, "Saturation", 217, 0, 100,
-                                  light.saturation >= 0 ? light.saturation : 100);
-    light_color_enabled = lv_checkbox_create(dialog);
-    lv_checkbox_set_text(light_color_enabled, "Apply color");
-    lv_obj_set_style_text_color(light_color_enabled, UI_COLOR_TEXT, 0);
-    lv_obj_set_pos(light_color_enabled, 24, 262);
-    light_preview = lv_label_create(dialog);
-    lv_obj_set_style_text_font(light_preview, &lv_font_montserrat_14, 0);
-    lv_obj_set_style_text_color(light_preview, UI_COLOR_MUTED, 0);
-    lv_obj_set_pos(light_preview, 180, 268);
-    preview_light(NULL);
-    light_apply = ui_button_create(dialog, light.on ? "Apply" : "Turn on and apply", 215, 52);
-    lv_obj_set_pos(light_apply, 399, 320);
-    lv_obj_add_event_cb(light_apply, apply_light, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *cancel = ui_button_create(dialog, "Cancel", 130, 52);
-    lv_obj_set_pos(cancel, 250, 320);
-    lv_obj_add_event_cb(cancel, close_light_popup, LV_EVENT_CLICKED, NULL);
+    ui_light_dialog_open(home_screen, i, light_names[i], &snapshot.lights[i], apply_light);
 }
-
 
 static bool heating_can_adjust(panel_mqtt_state_t state)
 {
@@ -425,10 +339,7 @@ static void refresh_lights(panel_mqtt_state_t state)
         lv_obj_set_style_text_color(light_states[i],
                                     light_failed[i] ? UI_COLOR_WARN : lit ? UI_COLOR_TEXT : UI_COLOR_MUTED, 0);
 
-        lv_color_t color = lit ? (light.hue >= 0 && light.saturation >= 0
-                                      ? lv_color_hsv_to_rgb(light.hue % 360, light.saturation, 100)
-                                      : lv_color_hex(0xffd68c))
-                               : UI_COLOR_SURFACE_ALT;
+        lv_color_t color = lit ? ui_light_color(&light) : UI_COLOR_SURFACE_ALT;
         lv_obj_set_style_bg_color(light_swatches[i], color, 0);
         lv_obj_set_style_shadow_color(light_swatches[i], color, 0);
         lv_obj_set_style_shadow_opa(light_swatches[i], lit ? LV_OPA_60 : LV_OPA_TRANSP, 0);
@@ -443,13 +354,7 @@ static void refresh_lights(panel_mqtt_state_t state)
             lv_label_set_text(light_levels[i], lit ? "On" : "--");
         }
     }
-    if (light_popup) {
-        if (light_ready(state, editing_light)) {
-            lv_obj_remove_state(light_apply, LV_STATE_DISABLED);
-        } else {
-            lv_obj_add_state(light_apply, LV_STATE_DISABLED);
-        }
-    }
+    ui_light_dialog_set_ready(light_ready(state, editing_light));
 }
 
 /* ---- heating --------------------------------------------------------- */

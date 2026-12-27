@@ -137,9 +137,11 @@ temperature. The panel displays the reported mode and heating activity.
   accepts the action and reports the matching target.
 
 - `panel/v1/state/lights` carries retained reported power, brightness,
-  and hue/saturation for the configured slots.
+  hue/saturation, and for lights with a colour temperature `mode` (`white` or
+  `color`), `kelvin` and the light's range `kmin`/`kmax`, for the configured slots. In `white` mode
+  hue and saturation are only what Home Assistant derives from the temperature.
 - `panel/v1/command/light` carries non-retained power and optional brightness
-  or color requests. Commands expire in the gateway queue after 10 seconds.
+  and either `hue`+`saturation` or `kelvin` (1000-12000, a warm-to-cool white) requests. Commands expire in the gateway queue after 10 seconds.
 - `panel/v1/response/light` carries the matching non-retained command result.
   Confirmation requires matching reported state and either an accepted Home
   Assistant action or a readback transition from the pre-command state. State

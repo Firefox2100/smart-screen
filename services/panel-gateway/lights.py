@@ -31,6 +31,16 @@ def light_state(data, observed):
         type(value) in (int, float) and math.isfinite(value) for value in hs
     ) and 0 <= hs[0] <= 360 and 0 <= hs[1] <= 100:
         state["hue"], state["saturation"] = map(round, hs)
+    # Warm and cool whites are a colour temperature, not a hue; hs_color is only derived from it then.
+    mode = attrs.get("color_mode")
+    state["mode"] = "white" if mode == "color_temp" else "color" if mode in ("hs", "rgb", "rgbw", "rgbww", "xy") else None
+    if state["mode"] is None:
+        del state["mode"]
+    for key, attribute in (("kelvin", "color_temp_kelvin"), ("kmin", "min_color_temp_kelvin"),
+                           ("kmax", "max_color_temp_kelvin")):
+        value = attrs.get(attribute)
+        if type(value) in (int, float) and math.isfinite(value) and 1000 <= value <= 12000:
+            state[key] = round(value)
     return state
 
 
@@ -44,6 +54,13 @@ def request_data(request):
         if not on or type(brightness) is not int or not 1 <= brightness <= 100:
             raise ValueError("invalid brightness")
         data["brightness_pct"] = brightness
+    if "kelvin" in request:
+        kelvin = request["kelvin"]
+        if not on or "hue" in request or "saturation" in request or type(kelvin) is not int or not (
+            1000 <= kelvin <= 12000
+        ):
+            raise ValueError("invalid colour temperature")
+        data["color_temp_kelvin"] = kelvin
     if "hue" in request or "saturation" in request:
         hue, saturation = request.get("hue"), request.get("saturation")
         if not on or type(hue) is not int or type(saturation) is not int or not (
@@ -58,6 +75,8 @@ def matches(state, on, data):
     if not state.get("available") or state["on"] != on:
         return False
     if "brightness_pct" in data and abs(state.get("brightness", -100) - data["brightness_pct"]) > 2:
+        return False
+    if "color_temp_kelvin" in data and abs(state.get("kelvin", -10000) - data["color_temp_kelvin"]) > 200:
         return False
     if "hs_color" in data:
         hue, saturation = data["hs_color"]

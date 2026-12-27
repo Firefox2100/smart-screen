@@ -276,6 +276,12 @@ As of 2026-12-21:
   (temperature outside, humidity inside), the heating card a target ring around a current-temperature ring
   and tapping that card replaces the old Adjust button. The panel drops MQTT messages of 1 KB or more, so the
   hourly forecast travels as parallel arrays. Confirmed working on the panel 2026-12-26 (card, popup, badge).
+- Light dialog (`ui_light.c`, opened by holding a light tile): White mode is a warm-to-cool strip
+  (kelvin, range from the light), Colour mode a rainbow strip, a pale-to-vivid strip and eight common-colour
+  dots; each strip is painted in the colours it would produce, a preview circle shows the result (dimmed by
+  brightness) and names it ("Warm white", "Soft blue"), and the tile swatch uses the same colour logic
+  (`ui_light_color`). Needs gateway 0.2.x (state `mode`/`kelvin`, command `kelvin`); with an older gateway
+  it falls back to hue and saturation. Confirmed working on the panel 2026-12-27.
 - Idle clock (`ui_idle.c`): after `idle_minutes` without a touch (NVS key `idle_min`, default 5, 0 = never,
   Settings card with minus/plus and a Preview button) a black screen on the top layer shows a white
   seven-segment clock drawn from bars, the date, a one-line weather summary (hidden when stale) and the most
